@@ -1,8 +1,9 @@
-from flask import Blueprint, request
+from flask import Blueprint, request, jsonify
 from app import db
 from app.models import User, Food, DietRecord
 from app.utils import APIResponse, APIException, generate_token, login_required
 from datetime import datetime, timedelta
+
 
 
 main_bp = Blueprint('main', __name__)
@@ -51,6 +52,7 @@ def login():
 
 # 获取当前用户信息
 @main_bp.route('/api/user/info', methods=['GET'])
+@login_required
 def user_info(user_id):
     user = User.query.get(user_id)
     if not user:
@@ -59,33 +61,137 @@ def user_info(user_id):
 
 # 添加饮食记录
 @main_bp.route('/api/diet/add', methods=['POST'])
+@login_required
 def add_diet(user_id):
     data = request.get_json()
-    record = DietRecord(
-        user_id=user_id,
-        food_id=data.get('food_id'),
-        amount=data.get('amount'),
-        meal_type=data.get('meal_type', '午餐')
-    )
-    db.session.add(record)
-    db.session.commit()
-    return APIResponse.success(data=record.to_dict(), message="记录添加成功")
+    if not data:
+        return jsonify({"code": 400, "msg": "请求无JSON数据"}), 400
+
+    # 映射前端传来的字段
+    food_id = data.get("foodId")
+    amount_raw = data.get("amount")
+    date_str = data.get("date")
+
+    # 参数校验，提前拦截，避免直接抛500数据库异常
+    if not food_id:
+        return jsonify({"code": 400, "msg": "foodId 不能为空"}), 400
+    if amount_raw is None:
+        return jsonify({"code": 400, "msg": "amount 不能为空"}), 400
+
+    try:
+        amount = float(amount_raw)
+        if amount <= 0:
+            return jsonify({"code": 400, "msg": "分量必须大于0"}), 400
+    except ValueError:
+        return jsonify({"code": 400, "msg": "分量格式错误"}), 400
+
+    # 时间处理：前端有传就用，没传自动拿当前时间
+    if date_str:
+        eaten_at = date_str
+    else:
+        eaten_at = datetime.now()
+
+    # 写入数据库
+    try:
+        record = DietRecord(
+            user_id=user_id,
+            food_id=food_id,
+            amount=amount,
+            eaten_at=eaten_at,
+            meal_type=data.get("meal_type", "午餐")
+        )
+        db.session.add(record)
+        db.session.commit()
+        return jsonify({"code": 200, "msg": "饮食记录添加成功"}), 200
+    except Exception as e:
+        db.session.rollback()
+        # 控制台打印详细错误，方便你排错
+        print("添加diet记录异常：", str(e))
+        return jsonify({"code": 500, "msg": "保存失败"}), 500@main_bp.route('/api/diet/add', methods=['POST'])
+@login_required
+def add_diet(user_id):
+    data = request.get_json()
+    if not data:
+        return jsonify({"code": 400, "msg": "请求无JSON数据"}), 400
+
+    # 映射前端字段
+    food_id_raw = data.get("foodId")
+    amount_raw = data.get("amount")
+    date_str = data.get("date")
+
+    # 1. 处理 food_id：必须是数字
+    try:
+        food_id = int(food_id_raw)
+    except (ValueError, TypeError):
+        return jsonify({"code": 400, "msg": "foodId 必须为数字ID"}), 400
+
+    # 校验食物是否真实存在
+    food = Food.query.get(food_id)
+    if not food:
+        return jsonify({"code": 404, "msg": "食物不存在"}), 404
+
+    # 2. 处理分量
+    try:
+        amount = float(amount_raw)
+        if amount <= 0:
+            return jsonify({"code": 400, "msg": "分量必须大于0"}), 400
+    except (ValueError, TypeError):
+        return jsonify({"code": 400, "msg": "分量格式错误"}), 400
+
+    # 3. 处理时间：字符串转 datetime 对象
+    if date_str:
+        try:
+            # 兼容 "2026-12-05" 纯日期格式
+            eaten_at = datetime.strptime(date_str, "%Y-%m-%d")
+        except ValueError:
+            try:
+                # 兼容带时分秒的格式
+                eaten_at = datetime.strptime(date_str, "%Y-%m-%d %H:%M:%S")
+            except ValueError:
+                return jsonify({"code": 400, "msg": "日期格式错误"}), 400
+    else:
+        eaten_at = datetime.now()
+
+    # 写入数据库
+    try:
+        record = DietRecord(
+            user_id=user_id,
+            food_id=food_id,
+            amount=amount,
+            eaten_at=eaten_at,
+            meal_type=data.get("meal_type", "午餐")
+        )
+        db.session.add(record)
+        db.session.commit()
+        return jsonify({"code": 200, "msg": "饮食记录添加成功"}), 200
+    except Exception as e:
+        db.session.rollback()
+        print("添加diet记录异常：", str(e))
+        return jsonify({"code": 500, "msg": "保存失败"}), 500
 
 # 获取某用户的饮食记录列表
 @main_bp.route('/api/diet/list', methods=['GET'])
+@login_required
 def diet_list(user_id):
     records = DietRecord.query.filter_by(user_id=user_id).order_by(DietRecord.eaten_at.desc()).all()
     return APIResponse.success(data=[r.to_dict() for r in records])
 
 # 搜索食物
 # 搜索食物
+# 搜索食物
 @main_bp.route('/api/food/search', methods=['GET'])
 def search_food():
     keyword = request.args.get('keyword', '').strip()
+    
     if not keyword:
-        return APIResponse.success(data=[])
-    foods = Food.query.filter(Food.name.like(f'%{keyword}%')).all()
+        # 空关键词：返回全部食物
+        foods = Food.query.all()
+    else:
+        # 有关键词：模糊搜索
+        foods = Food.query.filter(Food.name.like(f'%{keyword}%')).all()
+    
     return APIResponse.success(data=[f.to_dict() for f in foods])
+
 
 
 # 每日热量统计
@@ -191,3 +297,5 @@ def update_goal(user_id):
 def get_goal(user_id):
     user = User.query.get(user_id)
     return APIResponse.success(data={"daily_goal": user.daily_goal})
+
+
