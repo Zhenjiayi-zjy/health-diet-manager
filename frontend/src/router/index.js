@@ -1,7 +1,6 @@
 import { createRouter, createWebHashHistory } from 'vue-router'
 
 // 导入5个页面（新增Register导入）
-dev
 import Login from '../views/Login.vue'
 import Register from '../views/Register.vue'
 import Home from '../views/Home.vue'
@@ -13,8 +12,15 @@ const routes = [
   { path: '/register', component: Register, name: 'register' },
   { path: '/', component: Home, name: 'home' },
   { path: '/diet', component: DietRecord, name: 'diet' },
-  { path: '/profile', component: Profile, name: 'profile' }
+  { path: '/profile', component: Profile, name: 'profile' },
+  {
+    path: '/stat',
+    name: 'DietStat',
+    component: () => import('@/views/DietStat.vue'),
+    meta: { requiresAuth: true, title: '热量统计' }
+  }
 ]
+
 
 const router = createRouter({
   history: createWebHashHistory(),

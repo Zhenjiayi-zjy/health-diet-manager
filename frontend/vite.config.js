@@ -9,14 +9,17 @@ export default defineConfig({
       '@': path.resolve(__dirname, 'src')
     }
   },
+  test: {
+    include: ['src/**/*.spec.js'],
+    environment: 'node'
+  },
   server: {
     port: 5173,
     proxy: {
       '/api': {
-        target: 'http://192.168.234.1:5000', // 后端服务地址，按实际端口修改
+        target: 'http://10.162.215.159:5000',
         changeOrigin: true
       }
     }
   }
 })
-

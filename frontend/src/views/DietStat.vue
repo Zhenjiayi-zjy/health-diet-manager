@@ -1,0 +1,248 @@
+<template>
+  <div class="stat-page">
+    <!-- 顶部工具栏 -->
+    <el-card shadow="never" class="toolbar">
+      <div class="toolbar-inner">
+        <el-date-picker
+          v-model="selectDate"
+          type="date"
+          placeholder="选择统计日期"
+          format="YYYY-MM-DD"
+          value-format="YYYY-MM-DD"
+          :disabled-date="disableFuture"
+          @change="handleDateChange"
+        />
+        <el-button :loading="loading" @click="loadStat">刷新</el-button>
+      </div>
+    </el-card>
+
+    <!-- 数据卡片 -->
+    <div class="card-row">
+      <el-card shadow="never" class="stat-card">
+        <div class="label">当日总摄入热量</div>
+        <div class="value">{{ stat.totalCalorie }} kcal</div>
+      </el-card>
+      <el-card shadow="never" class="stat-card">
+        <div class="label">目标热量</div>
+        <div class="value">{{ stat.targetCalorie }} kcal</div>
+      </el-card>
+      <el-card shadow="never" class="stat-card">
+        <div class="label">差值</div>
+        <div class="value" :class="diff.type">{{ diffText(diff) }}</div>
+      </el-card>
+    </div>
+
+    <el-row :gutter="16">
+      <el-col :xs="24" :md="12">
+        <el-card shadow="never" v-loading="loading">
+          <template #header><span>热量分布</span></template>
+          <el-empty
+            v-if="!loading && stat.list.length === 0"
+            description="当日暂无饮食记录"
+          />
+          <div v-show="stat.list.length > 0" ref="chartRef" class="chart"></div>
+        </el-card>
+      </el-col>
+
+      <el-col :xs="24" :md="12">
+        <el-card shadow="never">
+          <template #header><span>饮食明细</span></template>
+          <el-table :data="stat.list" stripe empty-text="暂无记录">
+            <el-table-column prop="foodName" label="食物名称" min-width="100" />
+            <el-table-column prop="amount" label="分量(g)" width="90" />
+            <el-table-column prop="calorie" label="热量(kcal)" width="110" />
+            <el-table-column label="占比" width="80">
+              <template #default="{ row }">
+                {{ calcPercent(row.calorie, stat.totalCalorie) }}%
+              </template>
+            </el-table-column>
+          </el-table>
+        </el-card>
+      </el-col>
+    </el-row>
+  </div>
+</template>
+
+<script setup>
+import { ref, reactive, computed, onMounted, onBeforeUnmount, nextTick } from 'vue'
+import * as echarts from 'echarts'
+import { ElMessage } from 'element-plus'
+import request from '@/utils/request'
+import { todayStr } from '@/utils/date'
+import { calcTotal, calcDiff, diffText, calcPercent } from '@/utils/calorie'
+
+// ===== 后端接口就绪后，把这里改成 false =====
+const USE_MOCK = true
+
+const chartRef = ref(null)
+let chart = null
+const loading = ref(false)
+const selectDate = ref(todayStr())
+
+const stat = reactive({
+  totalCalorie: 0,
+  targetCalorie: 1800,
+  list: []
+})
+
+const diff = computed(() => calcDiff(stat.totalCalorie, stat.targetCalorie))
+
+// 不能选未来日期
+const disableFuture = (d) => d.getTime() > Date.now()
+
+// 模拟数据（按日期变化，便于演示切换效果）
+const mockStat = (date) => {
+  const menus = [
+    [
+      { foodName: '米饭', amount: 200, calorie: 232 },
+      { foodName: '鸡蛋', amount: 100, calorie: 143 },
+      { foodName: '牛奶', amount: 250, calorie: 135 },
+      { foodName: '苹果', amount: 150, calorie: 78 }
+    ],
+    [
+      { foodName: '全麦面包', amount: 120, calorie: 296 },
+      { foodName: '鸡胸肉', amount: 150, calorie: 198 },
+      { foodName: '西兰花', amount: 200, calorie: 72 },
+      { foodName: '酸奶', amount: 200, calorie: 144 }
+    ],
+    [
+      { foodName: '面条', amount: 250, calorie: 286 },
+      { foodName: '牛肉', amount: 120, calorie: 250 },
+      { foodName: '生菜', amount: 100, calorie: 15 },
+      { foodName: '香蕉', amount: 120, calorie: 109 }
+    ]
+  ]
+  const day = new Date(date).getDay()
+  const list = menus[day % 3].map((it, i) => ({ id: i + 1, ...it }))
+  return { targetCalorie: 1800, totalCalorie: calcTotal(list), list }
+}
+
+// 加载统计数据
+const loadStat = async () => {
+  if (!selectDate.value) return
+  loading.value = true
+  try {
+    let data
+    if (USE_MOCK) {
+      data = mockStat(selectDate.value)
+    } else {
+      const res = await request.get('/diet/stat', {
+        params: { date: selectDate.value }
+      })
+      // 后端是 {code,data,message} 包装，取 res.data.data
+      data = res.data?.data ?? res.data
+    }
+
+    stat.totalCalorie = Number(data?.totalCalorie) || 0
+    stat.targetCalorie = Number(data?.targetCalorie) || 1800
+    stat.list = Array.isArray(data?.list) ? data.list : []
+
+    await nextTick()
+    renderChart()
+  } catch (err) {
+    console.error('获取统计数据失败：', err)
+    ElMessage.error('获取统计数据失败，请稍后重试')
+    stat.totalCalorie = 0
+    stat.list = []
+  } finally {
+    loading.value = false
+  }
+}
+
+// 渲染饼图
+const renderChart = () => {
+  if (!chartRef.value || stat.list.length === 0) return
+  if (!chart) chart = echarts.init(chartRef.value)
+
+  chart.setOption({
+    tooltip: {
+      trigger: 'item',
+      formatter: '{b}<br/>{c} kcal（{d}%）'
+    },
+    legend: { bottom: 0, type: 'scroll' },
+    series: [
+      {
+        name: '热量分布',
+        type: 'pie',
+        radius: ['40%', '68%'],
+        center: ['50%', '45%'],
+        avoidLabelOverlap: true,
+        label: { formatter: '{b}\n{d}%' },
+        data: stat.list.map((item) => ({
+          name: item.foodName,
+          value: Number(item.calorie) || 0
+        }))
+      }
+    ]
+  })
+  chart.resize()
+}
+
+const handleDateChange = () => {
+  loadStat()
+}
+
+// 窗口尺寸变化时重排图表
+const handleResize = () => chart && chart.resize()
+
+onMounted(() => {
+  loadStat()
+  window.addEventListener('resize', handleResize)
+})
+
+onBeforeUnmount(() => {
+  window.removeEventListener('resize', handleResize)
+  if (chart) {
+    chart.dispose()
+    chart = null
+  }
+})
+</script>
+
+<style scoped>
+.stat-page {
+  padding: 20px;
+}
+.toolbar {
+  margin-bottom: 16px;
+}
+.toolbar-inner {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.card-row {
+  display: flex;
+  gap: 16px;
+  margin-bottom: 16px;
+  flex-wrap: wrap;
+}
+.stat-card {
+  flex: 1 1 200px;
+  text-align: center;
+}
+.label {
+  font-size: 14px;
+  color: #909399;
+}
+.value {
+  margin-top: 10px;
+  font-size: 22px;
+  font-weight: 600;
+  color: #303133;
+}
+.value.over {
+  color: #f56c6c;
+}
+.value.under {
+  color: #e6a23c;
+}
+.value.equal {
+  color: #67c23a;
+}
+.chart {
+  width: 100%;
+  height: 320px;
+}
+</style>
