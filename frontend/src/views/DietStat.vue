@@ -129,8 +129,7 @@ const loadStat = async () => {
       const res = await request.get('/diet/stat', {
         params: { date: selectDate.value }
       })
-      // 后端是 {code,data,message} 包装，取 res.data.data
-      data = res.data?.data ?? res.data
+      data = res.data
     }
 
     stat.totalCalorie = Number(data?.totalCalorie) || 0
@@ -140,8 +139,11 @@ const loadStat = async () => {
     await nextTick()
     renderChart()
   } catch (err) {
+    // 401 已由 request.js 拦截器统一处理（清 token + 跳登录），这里不重复提示
+    if (err?.response?.status !== 401) {
+      ElMessage.error('获取统计数据失败：' + (err?.message || '网络异常'))
+    }
     console.error('获取统计数据失败：', err)
-    ElMessage.error('获取统计数据失败，请稍后重试')
     stat.totalCalorie = 0
     stat.list = []
   } finally {
@@ -149,11 +151,18 @@ const loadStat = async () => {
   }
 }
 
+
 // 渲染饼图
 const renderChart = () => {
-  if (!chartRef.value || stat.list.length === 0) return
-  if (!chart) chart = echarts.init(chartRef.value)
+  // 先销毁旧实例，避免反复切换日期时重复 init 产生多个 ECharts 实例
+  if (chart) {
+    chart.dispose()
+    chart = null
+  }
 
+  if (!chartRef.value || stat.list.length === 0) return
+
+  chart = echarts.init(chartRef.value)
   chart.setOption({
     tooltip: {
       trigger: 'item',
@@ -178,7 +187,7 @@ const renderChart = () => {
   chart.resize()
 }
 
-const handleDateChange = () => {
+const handleDateChange = () => {     
   loadStat()
 }
 
