@@ -4,6 +4,7 @@ import Register from '@/views/Register.vue'
 import Home from '@/views/Home.vue'
 import DietRecord from '@/views/DietRecord.vue'
 import Profile from '@/views/Profile.vue'
+// 你的健康档案页面
 import HealthProfile from '@/views/HealthProfile.vue'
 
 const routes = [
