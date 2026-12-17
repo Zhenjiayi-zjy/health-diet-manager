@@ -5,7 +5,6 @@ from app.utils import APIResponse, APIException, generate_token, login_required
 from datetime import datetime, timedelta
 
 
-
 main_bp = Blueprint('main', __name__)
 
 # 健康检查
@@ -299,3 +298,196 @@ def get_goal(user_id):
     return APIResponse.success(data={"daily_goal": user.daily_goal})
 
 
+
+
+# 当日饮食统计接口
+@main_bp.route('/api/diet/stat', methods=['GET'])
+@login_required
+def diet_stat(user_id):
+    # 1. 获取并校验日期参数
+    date_str = request.args.get('date')
+    if not date_str:
+        return jsonify({"code": 400, "msg": "缺少date参数"}), 400
+
+    try:
+        query_date = datetime.strptime(date_str, "%Y-%m-%d").date()
+    except ValueError:
+        return jsonify({"code": 400, "msg": "日期格式错误，应为yyyy-MM-dd"}), 400
+
+    try:
+        # 2. 计算当天时间范围，查询该用户当天的所有记录（关联食物表）
+        start_time = datetime.combine(query_date, datetime.min.time())
+        end_time = start_time + timedelta(days=1)
+
+        records = db.session.query(DietRecord, Food)\
+            .join(Food, DietRecord.food_id == Food.id)\
+            .filter(
+                DietRecord.user_id == user_id,
+                DietRecord.eaten_at >= start_time,
+                DietRecord.eaten_at < end_time
+            ).all()
+
+        # 3. 组装返回数据，计算总热量
+        total_calorie = 0
+        record_list = []
+
+        for record, food in records:
+            # 热量计算：食物每100g热量 × 食用克数 ÷ 100
+            # 如果你们 calories 是每份热量、amount 是份数，去掉 /100 即可
+            item_calorie = round(food.calories * record.amount / 100, 1)
+            total_calorie += item_calorie
+
+            record_list.append({
+                "foodName": food.name,
+                "calorie": item_calorie,
+                "amount": record.amount
+            })
+
+        # 目标热量暂时写死，后续可从用户表读取
+        target_calorie = 1800
+
+        # ========== 重点修改这里！直接返回，不再套code、data外层 ==========
+        return jsonify({
+            "totalCalorie": round(total_calorie, 1),
+            "targetCalorie": target_calorie,
+            "list": record_list
+        }), 200
+
+    except Exception as e:
+        print("饮食统计接口异常:", str(e))
+        return jsonify({"code": 500, "msg": "查询失败"}), 500
+
+# 健康档案查询接口
+@main_bp.route('/api/user/profile', methods=['GET'])
+@login_required
+def user_profile(user_id):
+    try:
+        # 校验用户是否存在
+        user = User.query.get(user_id)
+        if not user:
+            return jsonify({"code": 404, "msg": "用户不存在"}), 404
+
+        # 计算时间范围
+        today = datetime.now().date()
+        today_start = datetime.combine(today, datetime.min.time())
+        today_end = today_start + timedelta(days=1)
+        week_start = datetime.combine(today - timedelta(days=6), datetime.min.time())
+        week_end = today_end
+
+        # 查询今日饮食记录
+        today_records = db.session.query(DietRecord, Food)\
+            .join(Food, DietRecord.food_id == Food.id)\
+            .filter(
+                DietRecord.user_id == user_id,
+                DietRecord.eaten_at >= today_start,
+                DietRecord.eaten_at < today_end
+            ).all()
+
+        # 查询近7天饮食记录
+        week_records = db.session.query(DietRecord, Food)\
+            .join(Food, DietRecord.food_id == Food.id)\
+            .filter(
+                DietRecord.user_id == user_id,
+                DietRecord.eaten_at >= week_start,
+                DietRecord.eaten_at < week_end
+            ).all()
+
+        # 计算今日总热量
+        today_calorie = 0
+        for record, food in today_records:
+            today_calorie += food.calories * record.amount / 100
+
+        # 计算近7天总热量、日均热量
+        week_total = 0
+        for record, food in week_records:
+            week_total += food.calories * record.amount / 100
+        avg_daily = round(week_total / 7, 1)
+
+        # 组装返回数据
+        profile_data = {
+            "username": user.username,
+            "email": user.email,
+            "dailyGoal": user.daily_goal,
+            "todayCalorie": round(today_calorie, 1),
+            "weekTotalCalorie": round(week_total, 1),
+            "avgDailyCalorie": avg_daily,
+            "calorieGap": round(user.daily_goal - today_calorie, 1)
+        }
+
+        return jsonify({
+            "code": 200,
+            "data": profile_data,
+            "msg": "获取成功"
+        }), 200
+
+    except Exception as e:
+        print("健康档案接口异常:", str(e))
+        return jsonify({"code": 500, "msg": "查询失败"}), 500
+
+# 个性化食物推荐接口（基础规则版）
+@main_bp.route('/api/food/recommend', methods=['GET'])
+@login_required
+def food_recommend(user_id):
+    try:
+        # 校验用户
+        user = User.query.get(user_id)
+        if not user:
+            return jsonify({"code": 404, "msg": "用户不存在"}), 404
+
+        # 计算今日已摄入热量
+        today = datetime.now().date()
+        today_start = datetime.combine(today, datetime.min.time())
+        today_end = today_start + timedelta(days=1)
+
+        today_records = db.session.query(DietRecord, Food)\
+            .join(Food, DietRecord.food_id == Food.id)\
+            .filter(
+                DietRecord.user_id == user_id,
+                DietRecord.eaten_at >= today_start,
+                DietRecord.eaten_at < today_end
+            ).all()
+
+        today_calorie = 0
+        for record, food in today_records:
+            today_calorie += food.calories * record.amount / 100
+
+        calorie_gap = user.daily_goal - today_calorie
+        all_foods = Food.query.all()
+
+        # 分级推荐规则
+        if calorie_gap >= 500:
+            recommend_list = [f for f in all_foods if 80 <= f.calories <= 200]
+            tip = "今日热量缺口充足，可正常搭配饮食"
+        elif 200 <= calorie_gap < 500:
+            recommend_list = [f for f in all_foods if 30 <= f.calories < 100]
+            tip = "剩余热量适中，推荐低卡饱腹食物"
+        else:
+            recommend_list = [f for f in all_foods if f.calories < 60]
+            tip = "今日热量已接近/超出目标，建议选择低卡食物"
+
+        # 组装推荐结果，最多返回6条
+        recommend_data = []
+        for food in recommend_list[:6]:
+            suggest_amount = round(calorie_gap / food.calories * 100, 0) if calorie_gap > 0 else 0
+            recommend_data.append({
+                "id": food.id,
+                "foodName": food.name,
+                "calorie": food.calories,
+                "suggestAmount": suggest_amount
+            })
+
+        return jsonify({
+            "code": 200,
+            "data": {
+                "todayCalorie": round(today_calorie, 1),
+                "dailyGoal": user.daily_goal,
+                "calorieGap": round(calorie_gap, 1),
+                "tip": tip,
+                "recommendList": recommend_data
+            },
+            "msg": "推荐成功"
+        }), 200
+
+    except Exception as e:
+        print("食物推荐接口异常:", str(e))
+        return jsonify({"code": 500, "msg": "推荐失败"}), 500
