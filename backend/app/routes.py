@@ -468,7 +468,13 @@ def food_recommend(user_id):
         # 组装推荐结果，最多返回6条
         recommend_data = []
         for food in recommend_list[:6]:
-            suggest_amount = round(calorie_gap / food.calories * 100, 0) if calorie_gap > 0 else 0
+            suggest_amount = 0
+            if calorie_gap > 0 and food.calories > 0:
+                # 按单餐最多补 600 大卡估算，并把克数限制在 50-300g 的合理区间
+                per_meal_gap = min(calorie_gap, 600)
+                suggest_amount = int(per_meal_gap / food.calories * 100)
+                suggest_amount = max(50, min(suggest_amount, 300))
+
             recommend_data.append({
                 "id": food.id,
                 "foodName": food.name,
