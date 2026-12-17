@@ -4,6 +4,7 @@ import Register from '@/views/Register.vue'
 import Home from '@/views/Home.vue'
 import DietRecord from '@/views/DietRecord.vue'
 import Profile from '@/views/Profile.vue'
+import HealthProfile from '@/views/HealthProfile.vue'
 
 const routes = [
   { path: '/', redirect: '/home' },
@@ -17,9 +18,10 @@ const routes = [
     name: 'DietStat',
     component: () => import('@/views/DietStat.vue'),
     meta: { requiresAuth: true, title: '热量统计' }
-  }
+  },
+  // ✅你的健康档案路由
+  { path: '/profile/health', component: HealthProfile, name: 'healthProfile' }
 ]
-
 
 const router = createRouter({
   history: createWebHashHistory(),
@@ -31,7 +33,6 @@ router.beforeEach((to, from, next) => {
   const token = localStorage.getItem('token')
   // 白名单：不用登录就能访问
   const whiteList = ['/login', '/register']
-
   if (token) {
     // 已登录，所有页面放行
     next()
