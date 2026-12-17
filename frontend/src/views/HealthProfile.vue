@@ -161,15 +161,20 @@ async function loadStat() {
       if (item?.date) map[item.date] = Number(item.calorie) || 0
     })
     trend.value = lastNDays(7).map((date) => ({ date, calorie: map[date] || 0 }))
-    await nextTick()
-    renderChart()
   } catch (err) {
     statError.value = true
     if (err?.response?.status !== 401) ElMessage.error('周统计加载失败')
   } finally {
     loadingStat.value = false
   }
+
+  // loading 关闭后模板才渲染出图表容器，必须等到这一刻再画图
+  await nextTick()
+  if (!statError.value && !isEmpty.value) {
+    renderChart()
+  }
 }
+
 
 function renderChart() {
   if (!chartRef.value) return
@@ -247,17 +252,24 @@ async function saveGoal() {
   }
 }
 
+function handleResize() {
+  if (chart) chart.resize()
+}
+
 onMounted(() => {
   loadProfile()
   loadStat()
+  window.addEventListener('resize', handleResize)
 })
 
 onBeforeUnmount(() => {
+  window.removeEventListener('resize', handleResize)
   if (chart) {
     chart.dispose()
     chart = null
   }
 })
+
 </script>
 
 <style scoped>
