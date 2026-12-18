@@ -21,8 +21,9 @@ flowchart LR
 |---|---|
 | 前端框架 | Vue 3 + Vite |
 | 前端组件库 | Element Plus |
-| 前端路由 | Vue Router 4 |
+| 前端路由 | Vue Router 4（Hash 模式） |
 | 前端请求 | Axios（统一拦截器） |
+| 前端图表 | ECharts |
 | 后端框架 | Flask |
 | 后端 ORM | SQLAlchemy |
 | 数据库 | SQLite |
@@ -32,9 +33,9 @@ flowchart LR
 
 ### 3.1 前端展示层（views / components）
 
-- `views`：业务页面，包括登录、注册、首页、饮食记录、个人中心。
+- `views`：业务页面，包括登录、注册、首页、饮食记录、热量统计、个人中心。
 - `components`：公共组件，如底部导航栏。
-- `router`：路由配置，维护页面路径与组件的对应关系。
+- `router`：路由配置，维护页面路径与组件对应关系，并通过路由守卫做登录拦截；白名单为 `/login`、`/register`。
 
 ### 3.2 前端请求层（utils/request.js）
 
@@ -42,15 +43,22 @@ flowchart LR
 - 请求拦截器：本地存在 token 时自动在请求头携带 `Authorization: Bearer <token>`。
 - 响应拦截器：按统一返回格式解析；业务错误弹出提示；返回 401 时清除 token 并跳转登录页。
 
-### 3.3 后端接口层（routes.py）
+### 3.3 前端工具层（utils）
+
+- `calorie.js`：热量合计、目标差值、差值文案与占比计算；配套 `calorie.spec.js` 单元测试。
+- `date.js`：日期格式化、当天日期等工具函数；配套 `date.spec.js` 单元测试。
+
+### 3.4 后端接口层（routes.py）
 
 - 使用 Flask Blueprint 注册所有 `/api` 路由。
+- 除健康检查、注册、登录外，业务接口均挂载 `login_required` 校验 token。
 - 负责参数校验、调用模型层完成数据读写，并按统一格式返回结果。
 - 全局异常处理在应用工厂中注册，统一返回错误响应。
 
-### 3.4 后端数据层（models.py）
+### 3.5 后端数据层（models.py）
 
 - 定义 `User`、`Food`、`DietRecord` 三个 ORM 模型。
+- `User` 含 `daily_goal` 每日热量目标字段（默认 2000 千卡），密码仅保存哈希值，不返回明文。
 - 模型提供 `to_dict()` 方法，将数据库记录转换为接口返回的字典结构。
 
 ## 4. 目录结构
@@ -60,24 +68,24 @@ health-diet-manager
 ├── backend
 │   └── app
 │       ├── __init__.py      # 应用工厂、数据库初始化、蓝图注册、异常处理
-│       ├── routes.py         # 路由接口
-│       ├── models.py         # ORM 数据模型
+│       ├── routes.py        # 路由接口
+│       ├── models.py       # ORM 数据模型
 │       └── utils.py         # 统一响应、异常、token 生成、登录校验
 ├── frontend
 │   └── src
-│       ├── views            # 业务页面
-│       ├── components        # 公共组件
-│       ├── router           # 路由配置
-│       ├── utils             # 请求封装
-│       └── assets           # 静态资源
-└── docs                      # 项目文档
+│       ├── views            # 业务页面（登录/注册/首页/饮食记录/热量统计/个人中心）
+│       ├── components       # 公共组件
+│       ├── router          # 路由配置与登录守卫
+│       ├── utils           # 请求封装、热量计算、日期工具及单元测试
+│       └── assets          # 静态资源
+└── docs                     # 项目文档
 ```
 
 ## 5. 数据模型与 ER 关系
 
 ### 5.1 实体说明
 
-- **用户（users）**：存储登录账号与基本信息，密码仅保存哈希值，不返回明文。
+- **用户（users）**：存储登录账号、邮箱与每日热量目标；密码仅保存哈希值，不返回明文。
 - **食物（foods）**：存储食物名称与每 100g 的热量、蛋白质、脂肪、碳水含量。
 - **饮食记录（diet_records）**：记录某用户在某餐次食用的某食物及重量，通过外键关联用户和食物。
 
@@ -91,6 +99,7 @@ erDiagram
         int id PK
         string username
         string email
+        float daily_goal
         datetime created_at
     }
     FOODS {
@@ -123,13 +132,24 @@ erDiagram
 3. 后端通过 `login_required` 校验 token，解析出当前用户后再处理业务。
 4. token 失效或未登录时返回 401，前端清除 token 并跳转登录页。
 
-> 当前状态：当日统计接口已挂载登录校验；用户信息、新增记录、记录列表三个接口的鉴权装饰器待后端补齐，详见 `docs/api.md` 第 5 节。
+> 当前状态：健康检查、注册、登录为公开接口；其余业务接口均已挂载登录校验。
 
-## 7. 待补充
+## 7. 接口分层概览
+
+后端已合并接口共 16 个，按职责分组（字段与示例详见 `docs/api.md`）：
+
+| 分组 | 接口 |
+|---|---|
+| 基础与账号 | `GET /api/health`、`POST /api/register`、`POST /api/login`、`GET /api/user/info` |
+| 饮食记录 | `POST /api/diet/add`、`GET /api/diet/list`、`DELETE /api/diet/<record_id>` |
+| 食物 | `GET /api/food/search`、`GET /api/food/<food_id>`、`GET /api/food/recommend` |
+| 统计 | `GET /api/diet/daily-summary`、`GET /api/diet/stat`、`GET /api/diet/weekly-summary` |
+| 目标与档案 | `PUT /api/user/goal`、`GET /api/user/goal`、`GET /api/user/profile` |
+
+## 8. 待补充
 
 以下功能在开放分支中开发，合并到 `dev` 后再补充进本文档：
 
-- 每周 / 阶段统计与图表页面
-- 删除饮食记录
-- 用户饮食目标设置
-- 健康档案与个性化推荐
+- 健康档案页面（今日 / 近 7 天摄入、目标热量展示与编辑）
+- 每周热量趋势图表页面
+- 前端字段映射、重复提交防护等联调修复
