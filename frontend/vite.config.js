@@ -9,6 +9,10 @@ export default defineConfig({
       '@': resolve(__dirname, 'src')
     }
   },
+  test: {
+    include: ['src/**/*.spec.js'],
+    environment: 'node'
+  },
   server: {
     port: 5173,
     proxy: {

@@ -5,16 +5,21 @@ import Home from '@/views/Home.vue'
 import DietRecord from '@/views/DietRecord.vue'
 import Profile from '@/views/Profile.vue'
 
-
 const routes = [
   { path: '/', redirect: '/home' },
   { path: '/login', component: Login, name: 'login' },
   { path: '/register', component: Register, name: 'register' },
   { path: '/home', component: Home, name: 'home' },
   { path: '/diet', component: DietRecord, name: 'diet' },
-  { path: '/profile', component: Profile, name: 'profile' }
-
+  { path: '/profile', component: Profile, name: 'profile' },
+  {
+    path: '/stat',
+    name: 'DietStat',
+    component: () => import('@/views/DietStat.vue'),
+    meta: { requiresAuth: true, title: '热量统计' }
+  }
 ]
+
 
 const router = createRouter({
   history: createWebHashHistory(),
