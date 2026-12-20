@@ -16,7 +16,9 @@ export const TOKEN_KEY = 'token'
 export const USER_KEY = 'userInfo'
 
 const service = axios.create({
-  baseURL: '/api',
+  // 开发态（vite 5173）与生产态（后端 5000 同端口托管）都走 /api：
+  // 开发时由 vite 代理转发到 Flask，生产时同源直接命中，不需要改任何代码。
+  baseURL: import.meta.env.VITE_API_BASE_URL || '/api',
   timeout: 10000
 })
 

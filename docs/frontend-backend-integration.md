@@ -8,6 +8,23 @@
 
 ## 一、怎么跑（本机）
 
+### 方式 A：当网页应用用（推荐，双击即开）
+
+双击仓库根目录的 **`start-web.bat`**：
+
+1. 第一次会自动 `npm run build` 构建前端（约 1 分钟，只做一次）；
+2. 自动找 Python（优先 `%USERPROFILE%\anaconda3\python.exe`，其次 PATH）；
+3. 在最小化的“健康饮食管理系统-服务”窗口里跑 Flask，并自动打开浏览器；
+4. 地址 **http://127.0.0.1:5000** —— 页面和接口同一端口，**不需要再开 5173**。
+
+停止：关掉“健康饮食管理系统-服务”那个窗口。
+改过前端代码后：先双击 `rebuild-frontend.bat`，再重开服务。
+
+> 同局域网的同学或手机访问：把 `127.0.0.1` 换成本机 IP（服务已监听 `0.0.0.0`，
+> 首次可能弹 Windows 防火墙，选“允许”）。
+
+### 方式 B：开发模式（要改代码、要热更新时）
+
 ```powershell
 # 1. 后端（必须用 anaconda 的 python，系统 python 里没有 flask）
 cd D:\projects-class\health-diet-manager\backend
@@ -18,6 +35,9 @@ cd D:\projects-class\health-diet-manager\frontend
 npm install        # 首次或 node_modules 缺失时
 npm run dev        # 打开 http://localhost:5173
 ```
+
+`run.py` 支持环境变量：`HDM_DEBUG=0` 关闭调试与热重载、`HDM_PORT` 改端口、
+`HDM_HOST` 改监听地址（默认 `0.0.0.0`）。
 
 食物库为空时先初始化（幂等，可重复执行）：
 
@@ -132,3 +152,48 @@ C:\Users\17951\anaconda3\python.exe seed_foods.py
    git rm -r --cached backend/instance/diet.db backend/app/__pycache__
    # 然后把这两项写进 .gitignore
    ```
+
+---
+
+## 六、发布成网页应用（单端口托管）
+
+### 做了什么
+
+- `backend/app/__init__.py`：`create_app()` 里检测到 `frontend/dist` 存在时，接管静态资源——
+  `/` 返回 `dist/index.html`，`/assets/*` 返回构建产物，其他非 `/api` 路径一律回落 `index.html`
+  （前端是 hash 路由，刷新任意页面都不会 404），`/api/*` 的未知路径仍返回 JSON 404。
+  `dist` 不存在时自动跳过，开发流程完全不受影响。
+- `backend/run.py`：端口/监听地址/调试模式改为环境变量驱动（`HDM_HOST` / `HDM_PORT` / `HDM_DEBUG`）。
+- `frontend/src/utils/request.js`：`baseURL` 取 `VITE_API_BASE_URL`，默认 `/api`——
+  开发态由 vite 代理转发，生产态同源直连，**同一份代码两种模式都能跑**。
+- `frontend/.env.production`：清掉占位符 `https://your-api.com`，改为 `/api`。
+- 新增 `start-web.bat`（一键启动 + 自动开浏览器）、`rebuild-frontend.bat`（改完前端重建）。
+  两个 bat 用 **GBK + CRLF** 保存，这是 cmd 在中文 Windows 下正确显示与解析的前提。
+
+### 为什么不再用 5173
+
+`npm run dev` 是开发服务器：带 HMR、没有压缩、跨端口需要代理，不能当“发布”用。
+现在是 `npm run build` 出静态包，由 Flask 单端口一起发出去，
+前后端同源，连 CORS 都用不上了，换台电脑只要 Node 构建一次即可。
+
+### 实测结果
+
+- `GET /` → 200，`text/html; charset=utf-8`（标题“健康饮食管理系统”正确）。
+- `GET /assets/index-*.js` → 200，`application/javascript`，2.2 MB。
+- `GET /some/deep/path` → 200 且回 `index.html`（SPA 回落正确）。
+- `GET /api/nope` → `{"code":404,"message":"接口不存在"}`（没有把接口 404 吞成页面）。
+- 浏览器在 5000 端口完成：登录 → 首页真实数据（174/1750 kcal、三大营养素）→
+  食物下拉从真实接口拉取（“鸡蛋 144 kcal/100g”）→ 添加 120g 鸡蛋（172.8 kcal，总计 346.8）→
+  删除回 174 kcal，**控制台零报错**。
+- `start-web.bat` 全流程实测：检测构建产物 → 选中 Anaconda 的 python → 起服务 → 自动开浏览器，
+  进程标题为“健康饮食管理系统-服务”，监听 `0.0.0.0:5000`。
+
+### 想放到公网（答辩/演示用）
+
+现在的 5000 端口只在“本机 / 同一局域网”可达。要给校外的老师看，二选一：
+
+1. **内网穿透**（最快，10 分钟）：装 `cpolar` 或 `natapp`，`cpolar http 5000`，会得到一个
+   `https://xxx.cpolar.cn` 的临时域名，关掉就失效。
+2. **真部署**（推荐长期）：后端放一台有公网的 Linux（或阿里云/腾讯云学生机），
+   `pip install flask flask-sqlalchemy` 后 `HDM_HOST=0.0.0.0 python run.py`，
+   前面套 `nginx` 反代 5000；前端 dist 由同一 Flask 发，不用单独配静态站。

@@ -57,6 +57,32 @@ def create_app():
     from app.routes import main_bp
     app.register_blueprint(main_bp)
 
+    # ==================== 生产发布：同一端口托管前端 ====================
+    # npm run build 之后，后端直接把 frontend/dist 一起发出去：
+    #   访问 http://127.0.0.1:5000 即是完整网页应用，不再需要 vite dev（5173）。
+    # dist 不存在时（只跑后端、或开发模式）自动跳过，不影响原有开发流程。
+    from pathlib import Path
+    from flask import send_from_directory
+
+    dist_dir = Path(app.root_path).parent.parent / "frontend" / "dist"
+    if dist_dir.is_dir():
+
+        @app.route("/")
+        def index_page():
+            return send_from_directory(dist_dir, "index.html")
+
+        @app.route("/<path:filename>")
+        def frontend_assets(filename):
+            # /api 下的未知路径仍然走接口 404，不要被前端页面吞掉
+            if filename.startswith("api/"):
+                return APIResponse.error("接口不存在", 404)
+            target = (dist_dir / filename).resolve()
+            # 防止 ../ 越权读取 dist 之外的文件
+            if dist_dir.resolve() in target.parents and target.is_file():
+                return send_from_directory(dist_dir, filename)
+            # 其余路径一律回 index.html（前端用 hash 路由，刷新任意页面都不会 404）
+            return send_from_directory(dist_dir, "index.html")
+
     # 自动创建数据库表
     with app.app_context():
         db.create_all()

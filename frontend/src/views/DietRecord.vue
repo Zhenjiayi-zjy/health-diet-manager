@@ -226,6 +226,8 @@ async function handleAdd() {
     ElMessage.success('添加成功')
     form.value.foodId = null
     form.value.amount = 100
+    // 表单已复位，顺手清掉上一次的红色校验提示，否则会一直挂着“请选择食物”
+    formRef.value?.clearValidate()
     refresh()
   } catch (err) {
     // 拦截器已提示具体原因（食物不存在 / 分量不合法 / 未登录等）
