@@ -125,7 +125,12 @@ def register():
     if User.query.filter_by(username=username).first():
         raise APIException("用户名已存在")
 
-    user = User(username=username, email=data.get('email'))
+    email = (data.get('email') or '').strip() or None
+    if email and User.query.filter_by(email=email).first():
+        # 提前拦截，否则 email 有唯一约束，提交时会抛 IntegrityError 变成 500
+        raise APIException("邮箱已被注册")
+
+    user = User(username=username, email=email)
     user.set_password(password)
     db.session.add(user)
     db.session.commit()
@@ -187,8 +192,11 @@ def add_diet(user_id):
     # 3. 用餐时间：前端传就解析，不传取当前时间
     eaten_at = parse_eaten_at(data.get("date"))
 
-    # 4. 餐次：非法值回退为午餐，避免脏数据
-    meal_type = (data.get("meal_type") or "").strip()
+    # 4. 餐次：兼容 meal_type / mealType 两种写法，非法值回退为午餐，避免脏数据
+    raw_meal = data.get("meal_type")
+    if raw_meal is None:
+        raw_meal = data.get("mealType")
+    meal_type = str(raw_meal).strip() if raw_meal else ""
     if meal_type not in VALID_MEALS:
         meal_type = "午餐"
 
@@ -223,10 +231,26 @@ def add_diet(user_id):
 @main_bp.route('/api/diet/list', methods=['GET'])
 @login_required
 def diet_list(user_id):
-    records = (DietRecord.query
-               .filter_by(user_id=user_id)
-               .order_by(DietRecord.eaten_at.desc())
-               .all())
+    """
+    饮食记录列表。
+    支持 ?date=yyyy-MM-dd 只查某天（前端记录页按天查看），不传则返回全部记录。
+    返回项已由 DietRecord.to_dict() 拍平成 foodName/calorie/amount/mealType/eatenAt。
+    """
+    query = DietRecord.query.filter_by(user_id=user_id)
+
+    date_str = (request.args.get('date') or '').strip()
+    if date_str:
+        try:
+            day = datetime.strptime(date_str, "%Y-%m-%d").date()
+        except ValueError:
+            raise APIException("日期格式错误，应为 yyyy-MM-dd")
+        start_time, end_time = day_range(day)
+        query = query.filter(
+            DietRecord.eaten_at >= start_time,
+            DietRecord.eaten_at < end_time
+        )
+
+    records = query.order_by(DietRecord.eaten_at.desc()).all()
     return APIResponse.success(data=[r.to_dict() for r in records])
 
 
@@ -411,6 +435,8 @@ def weekly_summary(user_id):
     return APIResponse.success(data=[
         {
             "date": day,
+            # calorie 与 calories 同时返回：前端折线图读 calorie，旧代码读 calories
+            "calorie": round(value, 1),
             "calories": round(value, 1),
             "target": target,
             "reached": value <= target
@@ -425,7 +451,13 @@ def weekly_summary(user_id):
 @login_required
 def update_goal(user_id):
     data = request.get_json(silent=True) or {}
-    goal = to_float(data.get('daily_goal'), "daily_goal", minimum=0, maximum=6000)
+    # 兼容前端三种写法：daily_goal（规范）/ dailyGoal / dailygoal（历史遗留）
+    raw_goal = data.get('daily_goal')
+    if raw_goal is None:
+        raw_goal = data.get('dailyGoal')
+    if raw_goal is None:
+        raw_goal = data.get('dailygoal')
+    goal = to_float(raw_goal, "daily_goal", minimum=0, maximum=6000)
 
     user = get_current_user(user_id)
     user.daily_goal = goal

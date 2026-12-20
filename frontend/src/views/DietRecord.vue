@@ -1,225 +1,376 @@
 <template>
-  <div class="diet-record-page">
-    <!-- 顶部日期切换 -->
-    <div class="date-bar">
+  <div class="diet-page">
+    <div class="page-head">
+      <h2>饮食记录</h2>
       <el-date-picker
         v-model="currentDate"
         type="date"
         placeholder="选择日期"
         format="YYYY-MM-DD"
         value-format="YYYY-MM-DD"
+        :disabled-date="disableFuture"
+        @change="refresh"
       />
-      <span class="date-tip">查看当日饮食记录</span>
     </div>
 
-    <!-- 饮食录入表单 -->
-    <div class="record-form-card">
-      <h3>新增饮食记录</h3>
-      <el-form ref="formRef" :model="form" :rules="rules" label-width="80px">
-        <el-form-item label="食物选择" prop="foodId">
-          <el-select v-model="form.foodId" placeholder="请选择食物">
-            <el-option label="米饭" value="rice"></el-option>
-            <el-option label="鸡蛋" value="egg"></el-option>
-            <el-option label="牛奶" value="milk"></el-option>
-            <el-option label="苹果" value="apple"></el-option>
-            <el-option label="面条" value="noodle"></el-option>
+    <!-- 当日概览 -->
+    <el-card shadow="never" class="summary-card">
+      <div class="summary-row">
+        <div class="s-item">
+          <span class="num">{{ summary.totalCalorie }}</span>
+          <span class="name">已摄入 kcal</span>
+        </div>
+        <div class="s-item">
+          <span class="num">{{ summary.targetCalorie }}</span>
+          <span class="name">目标 kcal</span>
+        </div>
+        <div class="s-item">
+          <span class="num" :class="summary.gap >= 0 ? 'ok' : 'over'">
+            {{ Math.abs(Math.round(summary.gap)) }}
+          </span>
+          <span class="name">{{ summary.gap >= 0 ? '还可摄入' : '已超出' }}</span>
+        </div>
+      </div>
+      <el-progress
+        :percentage="percent"
+        :status="percent >= 100 ? 'exception' : ''"
+        :stroke-width="10"
+      />
+    </el-card>
+
+    <!-- 新增记录 -->
+    <el-card shadow="never" class="form-card">
+      <template #header><span>添加记录</span></template>
+      <el-form ref="formRef" :model="form" :rules="rules" label-width="72px">
+        <el-form-item label="餐次" prop="mealType">
+          <el-radio-group v-model="form.mealType">
+            <el-radio-button v-for="m in MEALS" :key="m" :value="m">{{ m }}</el-radio-button>
+          </el-radio-group>
+        </el-form-item>
+
+        <el-form-item label="食物" prop="foodId">
+          <el-select
+            v-model="form.foodId"
+            filterable
+            clearable
+            placeholder="搜索食物（如：米饭）"
+            :loading="loadingFoods"
+            style="width: 100%"
+          >
+            <el-option
+              v-for="f in foodOptions"
+              :key="f.id"
+              :label="`${f.name}（${f.calories} kcal/100g）`"
+              :value="f.id"
+            />
           </el-select>
         </el-form-item>
-        <el-form-item label="食用分量" prop="weight">
-          <el-input v-model.number="form.weight" placeholder="请输入分量（克）"></el-input>
+
+        <el-form-item label="分量" prop="amount">
+          <div class="amount-row">
+            <el-input-number v-model="form.amount" :min="1" :max="5000" :step="10" />
+            <span class="unit">克</span>
+            <el-button
+              v-for="g in [100, 150, 200, 300]"
+              :key="g"
+              size="small"
+              @click="form.amount = g"
+            >{{ g }}g</el-button>
+          </div>
         </el-form-item>
+
         <el-form-item>
-          <el-button type="primary" @click="handleAdd">添加记录</el-button>
+          <el-button type="primary" :loading="submitting" @click="handleAdd">添加</el-button>
+          <span v-if="previewCalorie > 0" class="preview">预计 {{ previewCalorie }} kcal</span>
         </el-form-item>
       </el-form>
+    </el-card>
+
+    <!-- 当日记录列表 -->
+    <div class="list-head">
+      <h3>当日记录</h3>
+      <span class="count">{{ records.length }} 条</span>
     </div>
 
-    <!-- 记录列表 -->
-    <div class="record-list">
-      <h3>当日记录</h3>
-      <el-empty v-if="recordList.length === 0" description="暂无当日饮食记录"></el-empty>
-      <div v-else class="list-container">
-        <el-card v-for="item in recordList" :key="item.id" class="record-item">
-          <div class="item-header">
-            <span class="food-name">{{ item.foodName }}</span>
-            <el-button type="danger" size="small" @click="handleDelete(item.id)">删除</el-button>
-          </div>
-          <div class="item-info">
-            <span>分量：{{ item.weight }} 克</span>
-            <span>热量：{{ item.calorie }} 千卡</span>
-            <span>录入时间：{{ item.time }}</span>
-          </div>
-        </el-card>
+    <el-empty v-if="!loadingList && records.length === 0" description="这天还没有饮食记录" />
+    <el-card v-else shadow="never" class="list-card" v-loading="loadingList">
+      <div v-for="item in records" :key="item.id" class="record-item">
+        <div class="left">
+          <el-tag size="small" type="info">{{ item.mealType }}</el-tag>
+          <span class="food">{{ item.foodName }}</span>
+          <span class="meta">{{ item.amount }}g · {{ item.calorie }} kcal</span>
+          <span class="time">{{ (item.eatenAt || '').slice(11, 16) }}</span>
+        </div>
+        <el-button type="danger" link @click="handleDelete(item)">删除</el-button>
       </div>
-    </div>
+    </el-card>
+
+    <TabBar />
   </div>
 </template>
 
 <script setup>
-import { ref, onMounted } from 'vue'
+import { ref, reactive, computed, onMounted } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import request from '@/utils/request'
+import { todayStr } from '@/utils/date'
+import TabBar from '@/components/TabBar.vue'
+
+const MEALS = ['早餐', '午餐', '晚餐', '加餐']
 
 const formRef = ref(null)
-const currentDate = ref(new Date().toISOString().slice(0, 10))
+const submitting = ref(false)
+const loadingFoods = ref(false)
+const loadingList = ref(false)
+const currentDate = ref(todayStr())
 
-// 表单数据
 const form = ref({
-  foodId: '',
-  weight: ''
+  foodId: null,
+  amount: 100,
+  mealType: '午餐'
 })
 
-
-// 记录列表
-const recordList = ref([])
-
-// 食物选项列表
-const foodOptions = ref([])
-
-// 表单校验规则
 const rules = {
   foodId: [{ required: true, message: '请选择食物', trigger: 'change' }],
-  weight: [
-    { required: true, message: '请输入分量', trigger: 'blur' },
-    { type: 'number', message: '请输入数字', trigger: 'blur' }
-  ]
+  amount: [{ required: true, message: '请输入分量', trigger: 'change' }]
 }
 
-// 获取食物列表（搜索/初始化）
-const getFoodList = async (keyword = '') => {
-  try {
-    const res = await request.get('/food/search', {
-      params: { keyword }
-    })
-    foodOptions.value = res.data.map(item => ({
-      label: item.name,
-      value: item.id
-    }))
-  } catch (err) {
-    console.error('获取食物列表失败:', err)
-  }
-}
+const foodOptions = ref([])
+const records = ref([])
+const summary = reactive({ totalCalorie: 0, targetCalorie: 2000, gap: 2000 })
 
-// 获取当日饮食记录
-const getRecordList = async () => {
-  try {
-    const res = await request.get('/diet/list', {
-      params: { date: currentDate.value }
-    })
-    recordList.value = res.data
-  } catch (err) {
-    console.error('获取记录失败:', err)
-  }
-}
+const disableFuture = (d) => d.getTime() > Date.now()
 
-// 添加记录
-const handleAdd = async () => {
-  try {
-    const valid = await formRef.value.validate()
-    if (valid) {
-      await request.post('/diet/add', {
-        foodId: form.value.foodId,
-        amount: form.value.weight,
-        date: currentDate.value
-      })
-      ElMessage.success('记录添加成功')
-      formRef.value.resetFields()
-      // 重新拉取列表
-      getRecordList()
-    }
-  } catch (err) {
-    console.error('添加记录失败:', err)
-  }
-}
+const selectedFood = computed(() =>
+  foodOptions.value.find((f) => f.id === form.value.foodId)
+)
 
-// 删除记录
-const handleDelete = (id) => {
-  ElMessageBox.confirm('确定要删除这条记录吗？', '提示', {
-    confirmButtonText: '确定',
-    cancelButtonText: '取消',
-    type: 'warning'
-  }).then(async () => {
-    try {
-      await request.delete(`/diet/${id}`)
-      ElMessage.success('删除成功')
-      getRecordList()
-    } catch (err) {
-      console.error('删除失败:', err)
-    }
-  }).catch(() => {})
-}
-
-// 切换日期重新加载数据
-const handleDateChange = () => {
-  getRecordList()
-}
-
-// 页面初始化加载数据
-onMounted(() => {
-  getFoodList()
-  getRecordList()
+const previewCalorie = computed(() => {
+  const food = selectedFood.value
+  const amount = Number(form.value.amount)
+  if (!food || !amount) return 0
+  return Math.round((food.calories * amount) / 100)
 })
 
+const percent = computed(() => {
+  if (!summary.targetCalorie) return 0
+  return Math.min(100, Math.round((summary.totalCalorie / summary.targetCalorie) * 100))
+})
+
+// 食物库：直接拿接口返回的数组（拦截器已解包，不要再 .data.data）
+async function loadFoods() {
+  loadingFoods.value = true
+  try {
+    const list = await request.get('/food/search')
+    foodOptions.value = Array.isArray(list) ? list : []
+    if (foodOptions.value.length === 0) {
+      ElMessage.warning('食物库为空，请先在后端执行 seed_foods.py 初始化食物数据')
+    }
+  } catch (err) {
+    // 拦截器已弹出后端错误信息，这里只记日志，避免重复提示
+    console.error('获取食物列表失败：', err)
+  } finally {
+    loadingFoods.value = false
+  }
+}
+
+// 当日记录：后端已支持 ?date= 过滤，且返回项带 foodName/calorie/amount/mealType/eatenAt
+async function loadRecords() {
+  loadingList.value = true
+  try {
+    const list = await request.get('/diet/list', { params: { date: currentDate.value } })
+    records.value = Array.isArray(list) ? list : []
+  } catch (err) {
+    console.error('获取饮食记录失败：', err)
+    records.value = []
+  } finally {
+    loadingList.value = false
+  }
+}
+
+async function loadSummary() {
+  try {
+    const data = await request.get('/diet/daily-summary', {
+      params: { date: currentDate.value }
+    })
+    summary.totalCalorie = Number(data?.total_calories) || 0
+    summary.targetCalorie = Number(data?.target_calorie) || 2000
+    summary.gap = Number(data?.calorie_gap) || 0
+  } catch (err) {
+    console.error('获取当日汇总失败：', err)
+    summary.totalCalorie = 0
+    summary.gap = summary.targetCalorie
+  }
+}
+
+function refresh() {
+  loadRecords()
+  loadSummary()
+}
+
+async function handleAdd() {
+  try {
+    await formRef.value.validate()
+  } catch {
+    return
+  }
+
+  submitting.value = true
+  try {
+    await request.post('/diet/add', {
+      foodId: Number(form.value.foodId),
+      amount: Number(form.value.amount),
+      meal_type: form.value.mealType,
+      date: currentDate.value
+    })
+    ElMessage.success('添加成功')
+    form.value.foodId = null
+    form.value.amount = 100
+    refresh()
+  } catch (err) {
+    // 拦截器已提示具体原因（食物不存在 / 分量不合法 / 未登录等）
+    console.error('添加饮食记录失败：', err)
+  } finally {
+    submitting.value = false
+  }
+}
+
+async function handleDelete(item) {
+  try {
+    await ElMessageBox.confirm(
+      `确定删除「${item.foodName} ${item.amount}g」这条记录吗？`,
+      '删除确认',
+      { type: 'warning', confirmButtonText: '删除', cancelButtonText: '取消' }
+    )
+  } catch {
+    return // 用户取消
+  }
+
+  try {
+    await request.delete(`/diet/${item.id}`)
+    ElMessage.success('删除成功')
+    refresh()
+  } catch (err) {
+    console.error('删除饮食记录失败：', err)
+  }
+}
+
+onMounted(() => {
+  loadFoods()
+  refresh()
+})
 </script>
 
 <style scoped>
-.diet-record-page {
-  padding: 20px;
-  padding-bottom: 70px;
-  max-width: 600px;
+.diet-page {
+  padding: 16px;
+  padding-bottom: 72px;
+  max-width: 720px;
   margin: 0 auto;
 }
-
-.date-bar {
+.page-head {
   display: flex;
   align-items: center;
+  justify-content: space-between;
   gap: 12px;
-  margin-bottom: 20px;
+  margin-bottom: 12px;
+  flex-wrap: wrap;
 }
-
-.date-tip {
-  font-size: 14px;
-  color: #666;
-}
-
-.record-form-card {
-  padding: 20px;
-  border: 1px solid #ebeef5;
-  border-radius: 8px;
-  background: #fff;
-  margin-bottom: 24px;
-}
-
-.record-form-card h3,
-.record-list h3 {
-  margin: 0 0 16px 0;
-  font-size: 16px;
+.page-head h2 {
+  margin: 0;
+  font-size: 18px;
   color: #303133;
 }
-
-.record-item {
+.summary-card,
+.form-card {
+  margin-bottom: 12px;
+  border-radius: 10px;
+}
+.summary-row {
+  display: flex;
   margin-bottom: 12px;
 }
-
-.item-header {
+.s-item {
+  flex: 1;
   display: flex;
-  justify-content: space-between;
+  flex-direction: column;
   align-items: center;
-  margin-bottom: 8px;
+  gap: 4px;
 }
-
-.food-name {
+.s-item .num {
+  font-size: 20px;
+  font-weight: 600;
+  color: #303133;
+}
+.s-item .num.ok {
+  color: #67c23a;
+}
+.s-item .num.over {
+  color: #f56c6c;
+}
+.s-item .name {
+  font-size: 12px;
+  color: #909399;
+}
+.amount-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.unit {
+  color: #909399;
+  font-size: 13px;
+}
+.preview {
+  margin-left: 12px;
+  font-size: 13px;
+  color: #e6a23c;
+}
+.list-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  margin: 16px 0 8px;
+}
+.list-head h3 {
+  margin: 0;
   font-size: 15px;
+  color: #303133;
+}
+.list-head .count {
+  font-size: 12px;
+  color: #909399;
+}
+.list-card {
+  border-radius: 10px;
+}
+.record-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 8px 0;
+  border-bottom: 1px dashed #f0f0f0;
+}
+.record-item:last-child {
+  border-bottom: none;
+}
+.record-item .left {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.record-item .food {
   font-weight: 500;
   color: #303133;
 }
-
-.item-info {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 16px;
+.record-item .meta {
   font-size: 13px;
   color: #606266;
 }
+.record-item .time {
+  font-size: 12px;
+  color: #c0c4cc;
+}
 </style>
-

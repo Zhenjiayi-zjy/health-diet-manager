@@ -21,10 +21,14 @@ class User(db.Model):
         return check_password_hash(self.password_hash, password)
 
     def to_dict(self):
+        # 前端健康档案页需要每日目标，必须随用户信息一起返回，
+        # 否则前端只能拿到兜底值（1800/2000），修改目标后也不回显。
         return {
             "id": self.id,
             "username": self.username,
             "email": self.email,
+            "daily_goal": self.daily_goal,
+            "dailyGoal": self.daily_goal,
             "created_at": self.created_at.strftime("%Y-%m-%d %H:%M:%S")
         }
 
@@ -63,11 +67,19 @@ class DietRecord(db.Model):
     food = db.relationship('Food')
 
     def to_dict(self):
+        food = self.food
         return {
             "id": self.id,
             "user_id": self.user_id,
-            "food": self.food.to_dict() if self.food else None,
+            "foodId": self.food_id,
+            # 扁平字段：前端列表/统计直接绑这几个键，避免再去嵌套里取
+            "foodName": food.name if food else "",
+            "calorie": round(food.calories * self.amount / 100, 1) if food else 0.0,
             "amount": self.amount,
+            "mealType": self.meal_type,
+            "eatenAt": self.eaten_at.strftime("%Y-%m-%d %H:%M:%S"),
+            # 兼容旧字段（snake_case + 嵌套 food 对象）
+            "food": food.to_dict() if food else None,
             "eaten_at": self.eaten_at.strftime("%Y-%m-%d %H:%M:%S"),
             "meal_type": self.meal_type
         }

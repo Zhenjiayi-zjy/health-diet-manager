@@ -2,6 +2,7 @@
   <div class="tab-bar">
     <router-link to="/" class="tab-item">首页</router-link>
     <router-link to="/diet" class="tab-item">记录</router-link>
+    <router-link to="/stat" class="tab-item">统计</router-link>
     <router-link to="/profile" class="tab-item">我的</router-link>
   </div>
 </template>
