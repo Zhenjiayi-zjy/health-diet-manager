@@ -1,3 +1,4 @@
+import os
 from flask import Flask, request, jsonify
 from flask_sqlalchemy import SQLAlchemy
 
@@ -6,8 +7,8 @@ db = SQLAlchemy()
 def create_app():
     app = Flask(__name__)
 
-    # 数据库配置（SQLite，文件存在项目目录下）
-    app.config['SQLALCHEMY_DATABASE_URI'] = 'sqlite:///diet.db'
+    # 数据库配置（SQLite，默认文件存在项目目录下；测试可通过环境变量指向内存库）
+    app.config['SQLALCHEMY_DATABASE_URI'] = os.environ.get('HDM_DATABASE_URI', 'sqlite:///diet.db')
     app.config['SQLALCHEMY_TRACK_MODIFICATIONS'] = False
     # 中文直接返回给前端，避免被转成 \uXXXX
     app.config['JSON_AS_ASCII'] = False

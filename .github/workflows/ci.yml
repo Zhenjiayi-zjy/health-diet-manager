@@ -19,5 +19,21 @@ jobs:
       - name: 升级pip
         run: python -m pip install --upgrade pip
 
-      - name: 后端测试占位
-        run: echo "后端CI流程占位，测试后续补充"
+      - name: 安装后端依赖
+        working-directory: backend
+        run: pip install -r requirements.txt
+
+      - name: 运行后端单元测试并统计覆盖率
+        working-directory: backend
+        run: |
+          coverage run -m pytest tests -q
+          coverage report --omit="seed_foods.py,tests/*"
+          coverage xml --omit="seed_foods.py,tests/*"
+
+      - name: 上传覆盖率报告
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: backend-coverage-xml
+          path: backend/coverage.xml
+          if-no-files-found: ignore
