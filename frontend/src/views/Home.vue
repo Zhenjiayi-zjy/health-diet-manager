@@ -62,6 +62,17 @@
           <AppIcon name="chart" :size="16" /> 看统计
         </el-button>
       </div>
+      <div class="account-shortcuts">
+        <button type="button" @click="goAccount('username')">
+          <AppIcon name="edit" :size="14" />
+          修改用户名
+        </button>
+        <i></i>
+        <button type="button" @click="goAccount('password')">
+          <AppIcon name="lock" :size="14" />
+          修改密码
+        </button>
+      </div>
     </el-card>
 
     <!-- 营养达标与明日建议 -->
@@ -160,6 +171,10 @@ import AppIcon from '@/components/AppIcon.vue'
 import { USER_KEY } from '@/utils/request'
 
 const router = useRouter()
+
+function goAccount(dialog) {
+  router.push({ path: '/profile', query: { dialog } })
+}
 
 const loading = ref(false)
 const loadingRec = ref(false)
@@ -587,4 +602,33 @@ onMounted(() => {
   .macros { gap: 5px; }
   .m-value { font-size: 13px; }
 }
+
+.account-shortcuts {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px dashed #dbe5f2;
+}
+.account-shortcuts button {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  border: 0;
+  background: transparent;
+  padding: 4px 2px;
+  color: #5b6b84;
+  font-size: 13px;
+  cursor: pointer;
+}
+.account-shortcuts button:hover {
+  color: #2f7cf6;
+}
+.account-shortcuts i {
+  width: 1px;
+  height: 12px;
+  background: #d8e0ec;
+}
+
 </style>

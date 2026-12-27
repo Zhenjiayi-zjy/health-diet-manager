@@ -126,13 +126,14 @@
 
 <script setup>
 import { ref, reactive, onMounted } from 'vue'
-import { useRouter } from 'vue-router'
+import { useRouter, useRoute } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import request, { TOKEN_KEY, USER_KEY } from '@/utils/request'
 import TabBar from '@/components/TabBar.vue'
 import AppIcon from '@/components/AppIcon.vue'
 
 const router = useRouter()
+const route = useRoute()
 
 const loading = ref(false)
 const todayCalorie = ref(0)
@@ -260,15 +261,26 @@ async function handleLogout() {
   router.push('/login')
 }
 
-onMounted(() => {
+onMounted(async () => {
   try {
     const cached = JSON.parse(localStorage.getItem(USER_KEY) || '{}')
     if (cached?.username) user.username = cached.username
   } catch {
     // 忽略缓存损坏
   }
-  loadUser()
+  await loadUser()
   loadToday()
+
+  // 首页“修改用户名/密码”快捷入口会带 dialog 参数，进入页面后直接打开对应弹窗。
+  const dialog = route.query.dialog
+  if (dialog === 'username') {
+    openUsernameDialog()
+  } else if (dialog === 'password') {
+    openPasswordDialog()
+  }
+  if (dialog) {
+    router.replace({ path: '/profile' })
+  }
 })
 </script>
 
