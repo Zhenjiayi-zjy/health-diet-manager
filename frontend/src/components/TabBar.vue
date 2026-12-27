@@ -14,7 +14,7 @@ const tabs = [
   { to: '/home', label: '首页', icon: 'home' },
   { to: '/diet', label: '记录', icon: 'diet' },
   { to: '/stat', label: '统计', icon: 'chart' },
-  { to: '/profile', label: '我的', icon: 'user' }
+  { to: '/profile', label: '我的', icon: 'user' },
 ]
 </script>
 

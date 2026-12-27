@@ -121,6 +121,10 @@
     </el-dialog>
 
     <TabBar />
+    <router-link to="/profile/health" class="health-entry">
+      <span>健康档案 · 每周热量统计</span>
+      <span class="arrow">›</span>
+    </router-link>
   </div>
 </template>
 
@@ -451,4 +455,22 @@ onMounted(async () => {
   margin-top: 4px;
   border-radius: 14px;
 }
+
+.health-entry {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin: 12px 0;
+  padding: 14px 16px;
+  border-radius: 10px;
+  background: #fff;
+  color: #303133;
+  text-decoration: none;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.06);
+}
+.health-entry .arrow {
+  color: #c0c4cc;
+  font-size: 18px;
+}
+
 </style>

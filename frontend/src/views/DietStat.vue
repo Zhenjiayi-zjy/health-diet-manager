@@ -15,7 +15,6 @@
         <el-button :loading="loading" @click="loadStat">刷新</el-button>
       </div>
     </el-card>
-
     <!-- 数据卡片 -->
     <div class="card-row">
       <el-card shadow="never" class="stat-card">
@@ -31,7 +30,6 @@
         <div class="value" :class="diff.type">{{ diffText(diff) }}</div>
       </el-card>
     </div>
-
     <!-- 餐次分布 -->
     <el-card shadow="never" class="meal-card">
       <template #header><span>餐次分布</span></template>
@@ -42,7 +40,6 @@
         </div>
       </div>
     </el-card>
-
     <el-row :gutter="16">
       <el-col :xs="24" :md="12">
         <el-card shadow="never" v-loading="loading">
@@ -54,7 +51,6 @@
           <div v-else ref="chartRef" class="chart"></div>
         </el-card>
       </el-col>
-
       <el-col :xs="24" :md="12">
         <el-card shadow="never">
           <template #header><span>饮食明细</span></template>
@@ -74,35 +70,30 @@
         </el-card>
       </el-col>
     </el-row>
-
     <TabBar />
   </div>
 </template>
-
 <script setup>
 import { ref, reactive, computed, onMounted, onBeforeUnmount, nextTick } from 'vue'
 import * as echarts from 'echarts'
+import { ElMessage } from 'element-plus'
 import request from '@/utils/request'
 import { todayStr } from '@/utils/date'
 import { calcDiff, diffText, calcPercent } from '@/utils/calorie'
 import TabBar from '@/components/TabBar.vue'
-
 const MEALS = ['早餐', '午餐', '晚餐', '加餐']
 
 const chartRef = ref(null)
 let chart = null
 const loading = ref(false)
 const selectDate = ref(todayStr())
-
 const stat = reactive({
   totalCalorie: 0,
   targetCalorie: 2000,
   mealSummary: {},
   list: []
 })
-
 const diff = computed(() => calcDiff(stat.totalCalorie, stat.targetCalorie))
-
 // 不能选未来日期
 const disableFuture = (d) => d.getTime() > Date.now()
 
@@ -114,13 +105,15 @@ const loadStat = async () => {
     const data = await request.get('/diet/stat', {
       params: { date: selectDate.value }
     })
-
     stat.totalCalorie = Number(data?.totalCalorie) || 0
     stat.targetCalorie = Number(data?.targetCalorie) || 2000
     stat.mealSummary = data?.mealSummary || {}
     stat.list = Array.isArray(data?.list) ? data.list : []
   } catch (err) {
-    // 拦截器已弹过后端返回的错误信息，这里只兜底清空，避免显示上一次的旧数据
+    // 401 由 request.js 拦截器统一处理，不重复弹窗
+    if (err?.response?.status !== 401) {
+      ElMessage.error('获取统计数据失败：' + (err?.message || '网络异常'))
+    }
     console.error('获取统计数据失败：', err)
     stat.totalCalorie = 0
     stat.mealSummary = {}
@@ -128,22 +121,19 @@ const loadStat = async () => {
   } finally {
     loading.value = false
   }
-
-  // loading 关闭后模板才渲染出图表容器，必须等这一刻再 init
+  // 等待DOM渲染完成，再初始化图表
   await nextTick()
   renderChart()
 }
 
 // 渲染饼图
 const renderChart = () => {
-  // 先销毁旧实例，避免反复切换日期时重复 init 产生多个实例
+  // 销毁旧实例，避免多实例冲突
   if (chart) {
     chart.dispose()
     chart = null
   }
-
   if (!chartRef.value || stat.list.length === 0) return
-
   chart = echarts.init(chartRef.value)
   chart.setOption({
     tooltip: {
@@ -171,12 +161,10 @@ const renderChart = () => {
 
 // 窗口尺寸变化时重排图表
 const handleResize = () => chart && chart.resize()
-
 onMounted(() => {
   loadStat()
   window.addEventListener('resize', handleResize)
 })
-
 onBeforeUnmount(() => {
   window.removeEventListener('resize', handleResize)
   if (chart) {
@@ -185,7 +173,6 @@ onBeforeUnmount(() => {
   }
 })
 </script>
-
 <style scoped>
 .stat-page {
   padding: 16px;

@@ -5,7 +5,6 @@
       <h2 class="page-title">健康档案</h2>
       <span class="spacer"></span>
     </div>
-
     <!-- 个人信息 -->
     <el-card class="profile-card" v-loading="loadingProfile">
       <template #header>
@@ -14,17 +13,14 @@
           <el-tag :type="goalTagType" size="small">{{ goalTagText }}</el-tag>
         </div>
       </template>
-
       <div class="info-row">
         <span class="label">用户名</span>
         <span class="value">{{ profile.username || '—' }}</span>
       </div>
-
       <div class="info-row">
         <span class="label">邮箱</span>
         <span class="value">{{ profile.email || '未填写' }}</span>
       </div>
-
       <div class="info-row">
         <span class="label">每日热量目标</span>
         <div class="value">
@@ -39,12 +35,10 @@
           <span class="unit">千卡</span>
         </div>
       </div>
-
       <div class="info-row">
         <span class="label">今日已摄入</span>
         <span class="value">{{ todayCalorie }} 千卡</span>
       </div>
-
       <div class="actions">
         <el-button v-if="!editing" type="primary" size="small" @click="startEdit">修改目标</el-button>
         <template v-else>
@@ -52,7 +46,6 @@
           <el-button size="small" @click="cancelEdit">取消</el-button>
         </template>
       </div>
-
       <el-alert v-if="goalError" :title="goalError" type="error" :closable="false" show-icon class="goal-alert" />
     </el-card>
 
@@ -64,7 +57,6 @@
           <el-tag :type="summary.label.type" size="small">{{ summary.label.text }}</el-tag>
         </div>
       </template>
-
       <div v-if="loadingStat" class="state-box">
         <el-skeleton :rows="4" animated />
       </div>
@@ -96,7 +88,6 @@
     </el-card>
   </div>
 </template>
-
 <script setup>
 import { ref, reactive, computed, onMounted, onBeforeUnmount, nextTick } from 'vue'
 import { useRouter } from 'vue-router'
@@ -104,9 +95,7 @@ import { ElMessage } from 'element-plus'
 import * as echarts from 'echarts'
 import request from '@/utils/request'
 import { lastNDays, calcAverage, calcMax, countReached, reachLabel } from '@/utils/stat'
-
 const router = useRouter()
-
 const DEFAULT_GOAL = 2000
 
 const loadingProfile = ref(false)
@@ -122,11 +111,10 @@ const profile = reactive({ username: '', email: '', dailyGoal: DEFAULT_GOAL })
 const goalInput = ref(DEFAULT_GOAL)
 const trend = ref([])
 const todayCalorie = ref(0)
-
 const goalTagText = computed(() => `${profile.dailyGoal} 千卡/天`)
 const goalTagType = computed(() => 'success')
-const isEmpty = computed(() => trend.value.every((i) => !Number(i.calorie)))
 
+const isEmpty = computed(() => trend.value.every((i) => !Number(i.calorie)))
 const summary = computed(() => {
   const list = trend.value.map((i) => Number(i.calorie) || 0)
   const reached = countReached(list, profile.dailyGoal)
@@ -139,24 +127,24 @@ const summary = computed(() => {
   }
 })
 
-// 个人信息：后端 /user/info 已返回 daily_goal（models.User.to_dict 补的字段）
+// 加载个人信息
 async function loadProfile() {
   loadingProfile.value = true
   try {
     const data = await request.get('/user/info')
     profile.username = data?.username || ''
     profile.email = data?.email || ''
-    profile.dailyGoal =
-      Number(data?.daily_goal ?? data?.dailyGoal) || DEFAULT_GOAL
+    profile.dailyGoal = Number(data?.daily_goal ?? data?.dailyGoal) || DEFAULT_GOAL
     goalInput.value = profile.dailyGoal
   } catch (err) {
+    if (err?.response?.status !== 401) ElMessage.error('个人信息加载失败')
     console.error('个人信息加载失败：', err)
   } finally {
     loadingProfile.value = false
   }
 }
 
-// 今日摄入：直接复用 daily-summary
+// 今日摄入热量
 async function loadToday() {
   try {
     const data = await request.get('/diet/daily-summary')
@@ -166,7 +154,7 @@ async function loadToday() {
   }
 }
 
-// 近 7 天：后端返回 [{date, calorie, calories, target, reached}]
+// 加载7天周统计
 async function loadStat() {
   loadingStat.value = true
   statError.value = false
@@ -181,19 +169,19 @@ async function loadStat() {
     })
     trend.value = lastNDays(7).map((date) => ({ date, calorie: map[date] || 0 }))
   } catch (err) {
-    console.error('周统计加载失败：', err)
     statError.value = true
+    if (err?.response?.status !== 401) ElMessage.error('周统计加载失败')
+    console.error('周统计加载失败：', err)
   } finally {
     loadingStat.value = false
   }
-
-  // loading 关闭后模板才渲染出图表容器，必须等到这一刻再画图
   await nextTick()
   if (!statError.value && !isEmpty.value) {
     renderChart()
   }
 }
 
+// 渲染折线图
 function renderChart() {
   if (!chartRef.value) return
   if (chart) {
@@ -241,7 +229,6 @@ function startEdit() {
   goalInput.value = profile.dailyGoal
   editing.value = true
 }
-
 function cancelEdit() {
   goalError.value = ''
   goalInput.value = profile.dailyGoal
@@ -257,14 +244,13 @@ async function saveGoal() {
   goalError.value = ''
   saving.value = true
   try {
-    // 字段名必须是 daily_goal：后端 /user/goal 读的是它
     await request.put('/user/goal', { daily_goal: v })
     profile.dailyGoal = v
     editing.value = false
     ElMessage.success('目标已更新')
-    // 目标变了，趋势图的达标线和达标天数都要重算
     await loadStat()
   } catch (err) {
+    if (err?.response?.status !== 401) ElMessage.error('保存失败，请稍后重试')
     console.error('保存目标失败：', err)
   } finally {
     saving.value = false
@@ -274,14 +260,12 @@ async function saveGoal() {
 function handleResize() {
   if (chart) chart.resize()
 }
-
 onMounted(() => {
   loadProfile()
   loadToday()
   loadStat()
   window.addEventListener('resize', handleResize)
 })
-
 onBeforeUnmount(() => {
   window.removeEventListener('resize', handleResize)
   if (chart) {
@@ -290,7 +274,6 @@ onBeforeUnmount(() => {
   }
 })
 </script>
-
 <style scoped>
 .health-profile {
   padding: 12px;

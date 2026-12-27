@@ -12,7 +12,6 @@
         @change="refresh"
       />
     </div>
-
     <!-- 当日概览 -->
     <el-card shadow="never" class="summary-card">
       <div class="summary-row">
@@ -37,7 +36,6 @@
         :stroke-width="10"
       />
     </el-card>
-
     <!-- 新增记录 -->
     <el-card shadow="never" class="form-card">
       <template #header><span>添加记录</span></template>
@@ -47,7 +45,6 @@
             <el-radio-button v-for="m in MEALS" :key="m" :value="m">{{ m }}</el-radio-button>
           </el-radio-group>
         </el-form-item>
-
         <el-form-item label="食物" prop="foodId">
           <div class="food-row">
             <el-select
@@ -75,7 +72,6 @@
             </el-button>
           </div>
         </el-form-item>
-
         <el-form-item label="分量" prop="amount">
           <div class="amount-row">
             <el-input-number v-model="form.amount" :min="1" :max="5000" :step="10" />
@@ -88,20 +84,17 @@
             >{{ g }}g</el-button>
           </div>
         </el-form-item>
-
         <el-form-item>
           <el-button type="primary" :loading="submitting" @click="handleAdd">添加</el-button>
           <span v-if="previewCalorie > 0" class="preview">预计 {{ previewCalorie }} kcal</span>
         </el-form-item>
       </el-form>
     </el-card>
-
     <!-- 当日记录列表 -->
     <div class="list-head">
       <h3>当日记录</h3>
       <span class="count">{{ records.length }} 条</span>
     </div>
-
     <el-empty v-if="!loadingList && records.length === 0" description="这天还没有饮食记录" />
     <el-card v-else shadow="never" class="list-card" v-loading="loadingList">
       <div v-for="item in records" :key="item.id" class="record-item">
@@ -114,7 +107,6 @@
         <el-button type="danger" link @click="handleDelete(item)">删除</el-button>
       </div>
     </el-card>
-
     <!-- 手动新增食物 -->
     <el-dialog v-model="foodDialog.visible" title="新增食物到食物库" width="92%" destroy-on-close>
       <el-alert
@@ -152,7 +144,6 @@
         </el-button>
       </template>
     </el-dialog>
-
     <TabBar />
   </div>
 </template>
@@ -164,30 +155,24 @@ import request from '@/utils/request'
 import { todayStr } from '@/utils/date'
 import TabBar from '@/components/TabBar.vue'
 import AppIcon from '@/components/AppIcon.vue'
-
 const MEALS = ['早餐', '午餐', '晚餐', '加餐']
-
 const formRef = ref(null)
 const submitting = ref(false)
 const loadingFoods = ref(false)
 const loadingList = ref(false)
 const currentDate = ref(todayStr())
-
 const form = ref({
   foodId: null,
   amount: 100,
   mealType: '午餐'
 })
-
 const rules = {
   foodId: [{ required: true, message: '请选择食物', trigger: 'change' }],
   amount: [{ required: true, message: '请输入分量', trigger: 'change' }]
 }
-
 const foodOptions = ref([])
 const records = ref([])
 const summary = reactive({ totalCalorie: 0, targetCalorie: 2000, gap: 2000 })
-
 const createEmptyFoodForm = () => ({
   visible: false,
   submitting: false,
@@ -198,25 +183,20 @@ const createEmptyFoodForm = () => ({
   carbs: null
 })
 const foodDialog = reactive(createEmptyFoodForm())
-
 const disableFuture = (d) => d.getTime() > Date.now()
-
 const selectedFood = computed(() =>
   foodOptions.value.find((f) => f.id === form.value.foodId)
 )
-
 const previewCalorie = computed(() => {
   const food = selectedFood.value
   const amount = Number(form.value.amount)
   if (!food || !amount) return 0
   return Math.round((food.calories * amount) / 100)
 })
-
 const percent = computed(() => {
   if (!summary.targetCalorie) return 0
   return Math.min(100, Math.round((summary.totalCalorie / summary.targetCalorie) * 100))
 })
-
 // 食物库：直接拿接口返回的数组（拦截器已解包，不要再 .data.data）
 async function loadFoods() {
   loadingFoods.value = true
@@ -227,13 +207,11 @@ async function loadFoods() {
       ElMessage.warning('食物库为空，请先在后端执行 seed_foods.py 初始化食物数据')
     }
   } catch (err) {
-    // 拦截器已弹出后端错误信息，这里只记日志，避免重复提示
     console.error('获取食物列表失败：', err)
   } finally {
     loadingFoods.value = false
   }
 }
-
 // 当日记录：后端已支持 ?date= 过滤，且返回项带 foodName/calorie/amount/mealType/eatenAt
 async function loadRecords() {
   loadingList.value = true
@@ -247,7 +225,6 @@ async function loadRecords() {
     loadingList.value = false
   }
 }
-
 async function loadSummary() {
   try {
     const data = await request.get('/diet/daily-summary', {
@@ -262,16 +239,13 @@ async function loadSummary() {
     summary.gap = summary.targetCalorie
   }
 }
-
 function refresh() {
   loadRecords()
   loadSummary()
 }
-
 function openCreateFood() {
   Object.assign(foodDialog, createEmptyFoodForm(), { visible: true })
 }
-
 async function submitCustomFood() {
   const name = foodDialog.name.trim()
   if (!name) {
@@ -282,7 +256,6 @@ async function submitCustomFood() {
     ElMessage.warning('请填写正确的热量')
     return
   }
-
   foodDialog.submitting = true
   try {
     const payload = {
@@ -295,7 +268,6 @@ async function submitCustomFood() {
         payload[key] = Number(foodDialog[key])
       }
     }
-
     const food = await request.post('/food/custom', payload)
     if (food && food.id) {
       const existedIndex = foodOptions.value.findIndex((f) => f.id === food.id)
@@ -315,14 +287,12 @@ async function submitCustomFood() {
     foodDialog.submitting = false
   }
 }
-
 async function handleAdd() {
   try {
     await formRef.value.validate()
   } catch {
     return
   }
-
   submitting.value = true
   try {
     await request.post('/diet/add', {
@@ -334,17 +304,14 @@ async function handleAdd() {
     ElMessage.success('添加成功')
     form.value.foodId = null
     form.value.amount = 100
-    // 表单已复位，顺手清掉上一次的红色校验提示，否则会一直挂着“请选择食物”
     formRef.value?.clearValidate()
     refresh()
   } catch (err) {
-    // 拦截器已提示具体原因（食物不存在 / 分量不合法 / 未登录等）
     console.error('添加饮食记录失败：', err)
   } finally {
     submitting.value = false
   }
 }
-
 async function handleDelete(item) {
   try {
     await ElMessageBox.confirm(
@@ -353,9 +320,8 @@ async function handleDelete(item) {
       { type: 'warning', confirmButtonText: '删除', cancelButtonText: '取消' }
     )
   } catch {
-    return // 用户取消
+    return
   }
-
   try {
     await request.delete(`/diet/${item.id}`)
     ElMessage.success('删除成功')
@@ -364,7 +330,6 @@ async function handleDelete(item) {
     console.error('删除饮食记录失败：', err)
   }
 }
-
 onMounted(() => {
   loadFoods()
   refresh()
