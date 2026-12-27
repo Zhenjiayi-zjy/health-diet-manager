@@ -108,4 +108,8 @@ def create_app():
                     if column not in existing_columns:
                         conn.execute(text(f'ALTER TABLE foods ADD COLUMN {column} {ddl}'))
 
+        # 自动补齐常见食物及营养数据；脚本按名称幂等执行，不会重复插入。
+        from seed_foods import seed_food_data
+        seed_food_data()
+
     return app

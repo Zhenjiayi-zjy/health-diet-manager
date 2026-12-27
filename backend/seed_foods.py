@@ -67,69 +67,79 @@ NUTRITION_EXTRA = {
 }
 
 
+def seed_food_data():
+    """在应用上下文中幂等初始化/回填食物营养数据，可被启动流程直接调用。"""
+    created = 0
+    skipped = 0
+    filled = 0
+
+    for name, calories, protein, fat, carbs in SEED_FOODS:
+        extra = NUTRITION_EXTRA.get(name, (0, 0, 0, 0, "其他"))
+        fiber, vitamin_c, calcium, iron, category = extra
+
+        exist = Food.query.filter_by(name=name).first()
+        if exist:
+            changed = False
+
+            # 老数据基础营养素为 0 时回填，避免营养结构统计全为 0
+            if not exist.protein and not exist.fat and not exist.carbs:
+                exist.calories = calories
+                exist.protein = protein
+                exist.fat = fat
+                exist.carbs = carbs
+                changed = True
+
+            # 新增字段只在旧库默认空值时补齐，不覆盖用户后续手动维护的值
+            if (not getattr(exist, "category", None) or exist.category == "其他") and category != "其他":
+                exist.category = category
+                changed = True
+            if not exist.fiber and fiber:
+                exist.fiber = fiber
+                changed = True
+            if not exist.vitamin_c and vitamin_c:
+                exist.vitamin_c = vitamin_c
+                changed = True
+            if not exist.calcium and calcium:
+                exist.calcium = calcium
+                changed = True
+            if not exist.iron and iron:
+                exist.iron = iron
+                changed = True
+
+            if changed:
+                filled += 1
+            else:
+                skipped += 1
+            continue
+
+        db.session.add(Food(
+            name=name,
+            calories=calories,
+            protein=protein,
+            fat=fat,
+            carbs=carbs,
+            fiber=fiber,
+            vitamin_c=vitamin_c,
+            calcium=calcium,
+            iron=iron,
+            category=category,
+            is_custom=False
+        ))
+        created += 1
+
+    db.session.commit()
+    total = Food.query.count()
+    print(
+        f"预置食物完成：新增 {created} 条，回填/补充 {filled} 条，"
+        f"已存在跳过 {skipped} 条，当前食物库共 {total} 条"
+    )
+    return {"created": created, "filled": filled, "skipped": skipped, "total": total}
+
+
 def main():
     app = create_app()
     with app.app_context():
-        created = 0
-        skipped = 0
-        filled = 0
-        for name, calories, protein, fat, carbs in SEED_FOODS:
-            extra = NUTRITION_EXTRA.get(name, (0, 0, 0, 0, "其他"))
-            fiber, vitamin_c, calcium, iron, category = extra
-
-            exist = Food.query.filter_by(name=name).first()
-            if exist:
-                changed = False
-                # 老数据基础营养素为 0 时回填，避免营养结构统计全为 0
-                if not exist.protein and not exist.fat and not exist.carbs:
-                    exist.calories = calories
-                    exist.protein = protein
-                    exist.fat = fat
-                    exist.carbs = carbs
-                    changed = True
-
-                # 新增字段只在旧库默认空值时补齐，不覆盖用户后续手动维护的值
-                if not getattr(exist, "category", None) or exist.category == "其他":
-                    if category != "其他":
-                        exist.category = category
-                        changed = True
-                if not exist.fiber and fiber:
-                    exist.fiber = fiber
-                    changed = True
-                if not exist.vitamin_c and vitamin_c:
-                    exist.vitamin_c = vitamin_c
-                    changed = True
-                if not exist.calcium and calcium:
-                    exist.calcium = calcium
-                    changed = True
-                if not exist.iron and iron:
-                    exist.iron = iron
-                    changed = True
-
-                if changed:
-                    filled += 1
-                else:
-                    skipped += 1
-                continue
-
-            db.session.add(Food(
-                name=name,
-                calories=calories,
-                protein=protein,
-                fat=fat,
-                carbs=carbs,
-                fiber=fiber,
-                vitamin_c=vitamin_c,
-                calcium=calcium,
-                iron=iron,
-                category=category,
-                is_custom=False
-            ))
-            created += 1
-
-        db.session.commit()
-        total = Food.query.count()
-        print(f"预置食物完成：新增 {created} 条，回填/补充 {filled} 条，已存在跳过 {skipped} 条，当前食物库共 {total} 条")
+        seed_food_data()
 
 
 if __name__ == "__main__":
