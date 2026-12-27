@@ -1,6 +1,6 @@
 # 接口文档（API）
 
-本文档记录当前已合并到 `dev` 分支的后端接口。开放 PR 中尚未合并的页面与功能见文末「待补充」，合并后再回填。
+本文档记录当前已合并到 `dev` 分支的后端接口与数据模型。
 
 ## 1. 通用约定
 
@@ -48,6 +48,14 @@ Authorization: Bearer <token>
 | protein | 浮点数 | 每 100g 蛋白质（g） |
 | fat | 浮点数 | 每 100g 脂肪（g） |
 | carbs | 浮点数 | 每 100g 碳水（g） |
+| fiber | 浮点数 | 每 100g 膳食纤维（g） |
+| vitaminC | 浮点数 | 每 100g 维生素C（mg） |
+| calcium | 浮点数 | 每 100g 钙（mg） |
+| iron | 浮点数 | 每 100g 铁（mg） |
+| category | 字符串 | 分类：主食 / 蔬菜 / 水果 / 肉蛋奶 / 坚果 / 自定义等 |
+| isCustom | 布尔 | 是否为用户手动新增的自定义食物 |
+
+> 后端预置 22 种常见食物，另可通过自定义食物接口补充；微量元素缺失时按 0 处理。
 
 ### 2.3 饮食记录 DietRecord
 
@@ -55,10 +63,13 @@ Authorization: Bearer <token>
 |---|---|---|
 | id | 整数 | 记录编号 |
 | user_id | 整数 | 所属用户编号 |
-| food | 对象 | 关联的食物信息，结构见 2.2 |
+| foodId | 整数 | 关联食物编号 |
+| foodName | 字符串 | 食物名称（平铺字段，前端直接渲染） |
+| calorie | 浮点数 | 本条记录热量（千卡，保留 1 位小数） |
 | amount | 浮点数 | 食用重量（g） |
-| eaten_at | 字符串 | 记录时间，格式 `YYYY-MM-DD HH:MM:SS` |
-| meal_type | 字符串 | 餐次：早餐 / 午餐 / 晚餐 / 加餐，默认午餐 |
+| mealType | 字符串 | 餐次：早餐 / 午餐 / 晚餐 / 加餐，默认午餐 |
+| eatenAt | 字符串 | 记录时间，格式 `YYYY-MM-DD HH:MM:SS` |
+| food | 对象 | 关联的食物信息，结构见 2.2（兼容旧版本） |
 
 ### 2.4 枚举与取值规则
 
@@ -150,6 +161,36 @@ Authorization: Bearer <token>
 - **响应 data**：用户对象，结构见 2.1。
 - **错误说明**：用户不存在：404，「用户不存在」；未登录或 token 无效：401。
 
+#### 3.1.5 修改用户名
+
+- **方法**：PUT
+- **路径**：`/api/user/username`
+- **鉴权**：需要登录
+- **请求体**：
+
+| 字段 | 类型 | 必填 | 说明 |
+|---|---|---|---|
+| username | 字符串 | 是 | 新用户名，3~20 个字符（兼容 `newUsername`） |
+| password | 字符串 | 是 | 当前登录密码，用于确认修改 |
+
+- **响应 data**：用户对象，结构见 2.1。
+- **错误说明**：新用户名为空、长度非法、当前密码为空、密码不正确、用户名已被占用：400，对应提示；用户不存在：404。
+
+#### 3.1.6 修改密码
+
+- **方法**：PUT
+- **路径**：`/api/user/password`
+- **鉴权**：需要登录
+- **请求体**：
+
+| 字段 | 类型 | 必填 | 说明 |
+|---|---|---|---|
+| oldPassword | 字符串 | 是 | 旧密码（兼容 `old_password`） |
+| newPassword | 字符串 | 是 | 新密码，不少于 6 位，不能与旧密码相同（兼容 `new_password`） |
+
+- **响应 data**：仅 `message`，「密码修改成功」。
+- **错误说明**：旧密码和新密码为空、新密码不足 6 位、新旧密码相同、旧密码不正确：400，对应提示。
+
 ### 3.2 饮食记录
 
 #### 3.2.1 新增饮食记录
@@ -186,8 +227,14 @@ Authorization: Bearer <token>
 - **方法**：GET
 - **路径**：`/api/diet/list`
 - **鉴权**：需要登录
+- **查询参数**：
+
+| 字段 | 类型 | 必填 | 说明 |
+|---|---|---|---|
+| date | 字符串 | 否 | `YYYY-MM-DD`，只返回该天记录；不传则返回当前用户全部记录 |
+
 - **响应 data**：饮食记录数组，元素结构见 2.3，按记录时间倒序排列。
-- **已知问题**：当前接口仅按 `user_id` 过滤，尚未按日期区间过滤，缺陷跟踪见 `docs/test/blackbox-test-case.md`。
+- **错误说明**：日期格式错误：400，「日期格式错误，应为 yyyy-MM-dd」。
 
 #### 3.2.3 删除饮食记录
 
@@ -216,9 +263,32 @@ Authorization: Bearer <token>
 |---|---|---|---|
 | keyword | 字符串 | 否 | 食物名称关键词，模糊匹配；为空时返回全部食物 |
 
-- **响应 data**：食物数组，元素结构见 2.2，按食物编号升序排列。
+- **响应 data**：食物数组，元素结构见 2.2，预置食物在前、自定义食物在后，按食物编号升序排列。
 
-#### 3.3.2 食物详情
+#### 3.3.2 新增自定义食物
+
+- **方法**：POST
+- **路径**：`/api/food/custom`
+- **鉴权**：需要登录
+- **请求体**：
+
+| 字段 | 类型 | 必填 | 说明 |
+|---|---|---|---|
+| name | 字符串 | 是 | 食物名称，不超过 100 个字符 |
+| calories | 浮点数 | 是 | 每 100g 热量（千卡），0~900 |
+| protein | 浮点数 | 否 | 每 100g 蛋白质（g），缺省按 0 |
+| fat | 浮点数 | 否 | 每 100g 脂肪（g），缺省按 0 |
+| carbs | 浮点数 | 否 | 每 100g 碳水（g），缺省按 0 |
+| fiber | 浮点数 | 否 | 每 100g 膳食纤维（g），缺省按 0 |
+| vitaminC | 浮点数 | 否 | 每 100g 维生素C（mg），缺省按 0 |
+| calcium | 浮点数 | 否 | 每 100g 钙（mg），缺省按 0 |
+| iron | 浮点数 | 否 | 每 100g 铁（mg），缺省按 0 |
+| category | 字符串 | 否 | 分类，缺省为「自定义」 |
+
+- **响应 data**：食物对象，结构见 2.2；同名食物直接返回已有记录。
+- **错误说明**：名称为空或超长、热量为空 / 格式错误 / 超出区间、其余营养素格式错误 / 超出区间：400，对应提示；保存异常：500。
+
+#### 3.3.3 食物详情
 
 - **方法**：GET
 - **路径**：`/api/food/<food_id>`
@@ -232,7 +302,7 @@ Authorization: Bearer <token>
 - **响应 data**：食物对象，结构见 2.2。
 - **错误说明**：食物不存在：404，「食物不存在」。
 
-#### 3.3.3 个性化食物推荐
+#### 3.3.4 个性化食物推荐
 
 - **方法**：GET
 - **路径**：`/api/food/recommend`
@@ -281,6 +351,10 @@ Authorization: Bearer <token>
   "total_protein": 18.5,
   "total_fat": 12.0,
   "total_carbs": 70.3,
+  "total_fiber": 8.2,
+  "total_vitamin_c": 25.0,
+  "total_calcium": 180.0,
+  "total_iron": 3.1,
   "record_count": 3,
   "target_calorie": 2000.0,
   "calorie_gap": 1480.0
@@ -289,7 +363,46 @@ Authorization: Bearer <token>
 
 - **错误说明**：日期格式错误：400，「日期格式错误，应为 yyyy-MM-dd」。
 
-#### 3.4.2 指定日期热量明细
+#### 3.4.2 营养达标提醒与次日建议
+
+- **方法**：GET
+- **路径**：`/api/diet/nutrition`
+- **鉴权**：需要登录
+- **查询参数**：
+
+| 字段 | 类型 | 必填 | 说明 |
+|---|---|---|---|
+| date | 字符串 | 否 | `YYYY-MM-DD`，不传取当天 |
+
+- **响应 data**：
+
+```json
+{
+  "date": "2026-12-17",
+  "totals": { "calories": 520.0, "protein": 18.5, "fat": 12.0, "carbs": 70.3, "fiber": 8.2 },
+  "goals": { "protein": 75.0, "fat": 55.6, "carbs": 300.0, "fiber": 25.0 },
+  "items": [
+    {
+      "key": "protein",
+      "label": "蛋白质",
+      "unit": "g",
+      "value": 18.5,
+      "goal": 75.0,
+      "percent": 25,
+      "status": "low",
+      "tip": "鸡蛋、鸡胸肉、牛肉、豆腐、牛奶"
+    }
+  ],
+  "lowCount": 1,
+  "tomorrowAdvice": ["蛋白质偏少，明天可安排 鸡蛋、鸡胸肉，例如约 150g 鸡胸肉。"],
+  "recommendList": [
+    { "id": 3, "foodName": "鸡胸肉", "calorie": 133.0, "suggestAmount": 150, "reason": "补充蛋白质" }
+  ],
+  "disclaimer": "营养目标为通用估算，仅供课程演示和日常参考。"
+}
+```
+
+#### 3.4.3 指定日期热量明细
 
 - **方法**：GET
 - **路径**：`/api/diet/stat`
@@ -328,9 +441,9 @@ Authorization: Bearer <token>
 ```
 
 - **错误说明**：缺少 `date`：400，「缺少 date 参数」；日期格式错误：400，「日期格式错误，应为 yyyy-MM-dd」。
-- **前端状态**：统计页面当前使用本地模拟数据渲染，本接口已就绪，待前端切换真实数据源。
+- **前端状态**：统计页已对接本接口真实数据，按日期汇总餐次热量与明细列表。
 
-#### 3.4.3 近 7 天热量汇总
+#### 3.4.4 近 7 天热量汇总
 
 - **方法**：GET
 - **路径**：`/api/diet/weekly-summary`
@@ -342,12 +455,14 @@ Authorization: Bearer <token>
 [
   {
     "date": "2026-12-11",
+    "calorie": 1500.0,
     "calories": 1500.0,
     "target": 2000.0,
     "reached": true
   },
   {
     "date": "2026-12-17",
+    "calorie": 520.0,
     "calories": 520.0,
     "target": 2000.0,
     "reached": true
@@ -407,15 +522,21 @@ Authorization: Bearer <token>
 }
 ```
 
-## 4. 待补充（开放分支，尚未合并到 dev）
+## 4. 前端页面与接口对接
 
-以下前端页面在开放分支中开发，对应后端接口已合并到 `dev`；页面合并后再补充到本文档与架构文档：
+前端页面均已接入对应后端接口，主要对接关系如下：
 
-- 健康档案页面（今日 / 近 7 天摄入、目标热量展示与编辑）
-- 每周热量趋势图表页面
-- 前端字段映射、重复提交防护等联调修复
+| 前端页面 | 主要对接接口 |
+|---|---|
+| 登录 / 注册页 | `POST /api/register`、`POST /api/login` |
+| 首页（营养提醒） | `GET /api/diet/nutrition`、`GET /api/food/recommend` |
+| 饮食记录页 | `POST /api/diet/add`、`GET /api/diet/list`、`DELETE /api/diet/<id>`、`GET /api/food/search`、`POST /api/food/custom` |
+| 热量统计页 | `GET /api/diet/daily-summary`、`GET /api/diet/stat`、`GET /api/diet/weekly-summary` |
+| 个人中心 | `GET /api/user/info`、`PUT /api/user/username`、`PUT /api/user/password` |
+| 健康档案页 | `PUT /api/user/goal`、`GET /api/user/goal`、`GET /api/user/profile` |
+
+> 前端已完成返回字段映射、提交防抖与提交状态控制，请求统一经拦截器携带 Bearer token，401 时回到登录页。
 
 ## 5. 已知问题
 
-- 饮食记录列表 `/api/diet/list` 尚未按日期区间过滤，待后端参照统计接口的日期边界处理补齐。
-- 当前遗留缺陷及修复状态见 `docs/test/blackbox-test-case.md`，在缺陷修复并回归通过前，相关接口行为以测试记录为准。
+- 当前遗留缺陷及修复状态见 `docs/test/blackbox-test-case.md`，已修复缺陷均已回归通过。
