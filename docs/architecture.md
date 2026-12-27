@@ -1,6 +1,6 @@
 # 系统架构文档
 
-本文档描述当前已合并到 `dev` 分支的系统架构。未合并到 `dev` 的功能见文末「待补充」。
+本文档描述当前已合并到 `dev` 分支的系统架构。
 
 ## 1. 总体架构
 
@@ -33,7 +33,7 @@ flowchart LR
 
 ### 3.1 前端展示层（views / components）
 
-- `views`：业务页面，包括登录、注册、首页、饮食记录、热量统计、个人中心。
+- `views`：业务页面，包括登录、注册、首页、饮食记录、热量统计、个人中心、健康档案。
 - `components`：公共组件，如底部导航栏。
 - `router`：路由配置，维护页面路径与组件对应关系，并通过路由守卫做登录拦截；白名单为 `/login`、`/register`。
 
@@ -59,6 +59,7 @@ flowchart LR
 
 - 定义 `User`、`Food`、`DietRecord` 三个 ORM 模型。
 - `User` 含 `daily_goal` 每日热量目标字段（默认 2000 千卡），密码仅保存哈希值，不返回明文。
+- `Food` 含热量、蛋白质、脂肪、碳水、膳食纤维、维生素C、钙、铁、分类与是否自定义等字段，微量元素缺失按 0 处理。
 - 模型提供 `to_dict()` 方法，将数据库记录转换为接口返回的字典结构。
 
 ## 4. 目录结构
@@ -66,14 +67,16 @@ flowchart LR
 ```
 health-diet-manager
 ├── backend
-│   └── app
-│       ├── __init__.py      # 应用工厂、数据库初始化、蓝图注册、异常处理
-│       ├── routes.py        # 路由接口
-│       ├── models.py       # ORM 数据模型
-│       └── utils.py         # 统一响应、异常、token 生成、登录校验
+│   ├── app
+│   │   ├── __init__.py      # 应用工厂、数据库初始化、蓝图注册、异常处理
+│   │   ├── routes.py        # 路由接口
+│   │   ├── models.py        # ORM 数据模型
+│   │   └── utils.py         # 统一响应、异常、token 生成、登录校验
+│   ├── tests                # 后端 pytest 单元测试
+│   └── requirements.txt     # 后端依赖（含 pytest、coverage）
 ├── frontend
 │   └── src
-│       ├── views            # 业务页面（登录/注册/首页/饮食记录/热量统计/个人中心）
+│       ├── views            # 业务页面（登录/注册/首页/饮食记录/热量统计/个人中心/健康档案）
 │       ├── components       # 公共组件
 │       ├── router          # 路由配置与登录守卫
 │       ├── utils           # 请求封装、热量计算、日期工具及单元测试
@@ -86,7 +89,7 @@ health-diet-manager
 ### 5.1 实体说明
 
 - **用户（users）**：存储登录账号、邮箱与每日热量目标；密码仅保存哈希值，不返回明文。
-- **食物（foods）**：存储食物名称与每 100g 的热量、蛋白质、脂肪、碳水含量。
+- **食物（foods）**：存储食物名称、每 100g 的热量、蛋白质、脂肪、碳水，以及膳食纤维、维生素C、钙、铁、分类、是否自定义等字段。
 - **饮食记录（diet_records）**：记录某用户在某餐次食用的某食物及重量，通过外键关联用户和食物。
 
 ### 5.2 ER 图
@@ -109,6 +112,12 @@ erDiagram
         float protein
         float fat
         float carbs
+        float fiber
+        float vitamin_c
+        float calcium
+        float iron
+        string category
+        boolean is_custom
     }
     DIET_RECORDS {
         int id PK
@@ -136,20 +145,20 @@ erDiagram
 
 ## 7. 接口分层概览
 
-后端已合并接口共 16 个，按职责分组（字段与示例详见 `docs/api.md`）：
+后端已合并接口共 20 个，按职责分组（字段与示例详见 `docs/api.md`）：
 
 | 分组 | 接口 |
 |---|---|
-| 基础与账号 | `GET /api/health`、`POST /api/register`、`POST /api/login`、`GET /api/user/info` |
+| 基础与账号 | `GET /api/health`、`POST /api/register`、`POST /api/login`、`GET /api/user/info`、`PUT /api/user/username`、`PUT /api/user/password` |
 | 饮食记录 | `POST /api/diet/add`、`GET /api/diet/list`、`DELETE /api/diet/<record_id>` |
-| 食物 | `GET /api/food/search`、`GET /api/food/<food_id>`、`GET /api/food/recommend` |
-| 统计 | `GET /api/diet/daily-summary`、`GET /api/diet/stat`、`GET /api/diet/weekly-summary` |
+| 食物 | `GET /api/food/search`、`POST /api/food/custom`、`GET /api/food/<food_id>`、`GET /api/food/recommend` |
+| 统计 | `GET /api/diet/daily-summary`、`GET /api/diet/nutrition`、`GET /api/diet/stat`、`GET /api/diet/weekly-summary` |
 | 目标与档案 | `PUT /api/user/goal`、`GET /api/user/goal`、`GET /api/user/profile` |
 
-## 8. 待补充
+## 8. 前端落地情况
 
-以下功能在开放分支中开发，合并到 `dev` 后再补充进本文档：
+前端页面已全部对接对应后端接口：
 
-- 健康档案页面（今日 / 近 7 天摄入、目标热量展示与编辑）
-- 每周热量趋势图表页面
-- 前端字段映射、重复提交防护等联调修复
+- 健康档案页：读取今日 / 近 7 天摄入与目标热量，支持目标热量编辑，对接目标与档案接口。
+- 每周热量趋势图：基于近 7 天汇总接口渲染折线图，无记录日期补 0。
+- 联调处理：完成前后端返回字段映射，新增记录增加提交防抖与提交状态控制，请求拦截器统一携带 token。
