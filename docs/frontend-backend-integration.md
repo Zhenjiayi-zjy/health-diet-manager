@@ -69,8 +69,12 @@ C:\Users\17951\anaconda3\python.exe seed_foods.py
 | /api/diet/add | POST | foodId, amount, meal_type, date | `{id, foodName, amount, calorie, eatenAt, mealType}` |
 | /api/diet/list | GET | `?date=yyyy-MM-dd`（可选） | `[{id, foodId, foodName, calorie, amount, mealType, eatenAt, food}]` |
 | /api/diet/{id} | DELETE | - | null |
-| /api/food/search | GET | `?keyword=`（可选，需登录） | `[{id, name, calories, protein, fat, carbs}]` |
-| /api/diet/daily-summary | GET | `?date=`（可选） | `{total_calories, target_calorie, calorie_gap, total_protein, total_fat, total_carbs, record_count}` |
+| /api/food/search | GET | `?keyword=`（可选，需登录） | `[{id, name, calories, protein, fat, carbs, fiber, vitaminC, calcium, iron, category, isCustom}]` |
+| /api/food/custom | POST | name, calories；可选 protein/fat/carbs/fiber/vitaminC/calcium/iron | 新增或复用同名自定义食物 |
+| /api/diet/daily-summary | GET | `?date=`（可选） | `{total_calories, target_calorie, calorie_gap, total_protein, total_fat, total_carbs, total_fiber, total_vitamin_c, total_calcium, total_iron, record_count}` |
+| /api/diet/nutrition | GET | `?date=`（可选） | `{totals, goals, items, lowCount, tomorrowAdvice, recommendList, disclaimer}` |
+| /api/user/username | PUT | username, password | `{id, username}`；改用户名需验证当前密码 |
+| /api/user/password | PUT | oldPassword, newPassword（兼容 snake_case） | null；改密码需验证旧密码 |
 | /api/diet/stat | GET | `?date=`（必填） | `{totalCalorie, targetCalorie, calorieGap, mealSummary, list}` |
 | /api/diet/weekly-summary | GET | - | `[{date, calorie, calories, target, reached}]`（7 天连续） |
 | /api/user/goal | GET / PUT | PUT: `daily_goal` | `{daily_goal}` |
@@ -138,6 +142,9 @@ C:\Users\17951\anaconda3\python.exe seed_foods.py
 - 前端单测 `npx vitest run`：3 个文件 / 31 个用例全过。
 - 浏览器实测：#/login、#/home、#/diet、#/stat、#/profile/health 均正常渲染，
   UI 内成功添加一条“米饭 150g / 午餐 / 174 kcal”，饼图与 7 天折线图都出图，控制台无报错。
+- 第二轮功能：后端 Flask test_client 16 项通过（自定义食物、同名复用、营养累计、改名/改密鉴权）；
+  前端 `npm run build` 通过，`npx vitest run` 3 个文件 / 31 个用例全过；
+  浏览器检查首页营养建议、记录页“新食物”弹窗、“我的”页改名/改密弹窗和底部图标导航，控制台无报错。
 
 ---
 
@@ -197,3 +204,37 @@ C:\Users\17951\anaconda3\python.exe seed_foods.py
 2. **真部署**（推荐长期）：后端放一台有公网的 Linux（或阿里云/腾讯云学生机），
    `pip install flask flask-sqlalchemy` 后 `HDM_HOST=0.0.0.0 python run.py`，
    前面套 `nginx` 反代 5000；前端 dist 由同一 Flask 发，不用单独配静态站。
+
+---
+
+## 七、第二轮体验完善（自定义食物 / 账号修改 / 界面 / 营养提醒）
+
+### 1. 用户手动补充食物
+
+- 记录页食物下拉旁新增 **“新食物”** 按钮。
+- 必须填写食物名称和每 100g 热量；蛋白质、脂肪、碳水可留空，避免用户只输入名称却产生无热量脏数据。
+- 后端 `POST /api/food/custom` 会校验热量范围；同名食物直接复用，防止“米饭 / 米饭1”式重复数据。
+- 自定义食物带 `isCustom=true` 标记，搜索时优先展示；当前所有登录用户共享食物库，创建者字段保留在 `creator_id`。
+
+### 2. 修改用户名和密码
+
+- 入口位于底部导航 **“我的”** 页面的“账号与安全”区域。
+- 修改用户名必须输入当前密码；新用户名长度为 3~20 个字符，且不能与他人重复。
+- 修改密码必须验证旧密码；新密码至少 6 位，且不能与旧密码相同。
+- token 只编码用户 ID，因此改名后当前登录态仍有效；前端会同步更新本地缓存的用户信息。
+
+### 3. 界面优化
+
+- 新增 `frontend/src/components/AppIcon.vue` 内联 SVG 图标集，不依赖外网图标 CDN，离线演示不会出现图标裂图。
+- 底部导航改为“图标 + 文字”，全局增加浅色渐变背景、卡片阴影、统一按钮和标签样式。
+- 首页、记录页、“我的”页均重新整理信息层级；首页增加营养达标卡片、明日建议和食物图标。
+
+### 4. 营养达标与次日建议
+
+- `Food` 模型新增 `fiber`、`vitamin_c`、`calcium`、`iron`、`category`、`is_custom`、`creator_id` 字段。
+- 服务启动时会对旧 SQLite 数据库执行幂等 `ALTER TABLE` 补列，不删除原有饮食记录。
+- `seed_foods.py` 已为内置常见食物补充膳食纤维、维生素 C、钙、铁和分类。
+- `GET /api/diet/nutrition` 返回蛋白质、膳食纤维、维生素 C、钙、铁的摄入量、目标值、百分比、状态和食物来源建议。
+- 无饮食记录时，建议会按营养素分别给出常见食物来源；份量按蔬菜、水果、坚果、主食、肉蛋奶等类别给常见一份，而不是机械按缺口反推出不现实的克数。
+
+> 说明：当前“维生素”只落地了维生素 C；营养目标是课程演示用的通用成人参考值，未按性别、体重、年龄、疾病史个性化，不能替代营养师方案。

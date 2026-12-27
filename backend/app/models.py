@@ -42,6 +42,14 @@ class Food(db.Model):
     protein = db.Column(db.Float, default=0)          # 蛋白质(g/100g)
     fat = db.Column(db.Float, default=0)              # 脂肪(g/100g)
     carbs = db.Column(db.Float, default=0)            # 碳水(g/100g)
+    # 微量元素/膳食纤维：课程项目用常见食物估算值，允许为空（按 0 处理）
+    fiber = db.Column(db.Float, default=0)            # 膳食纤维(g/100g)
+    vitamin_c = db.Column(db.Float, default=0)        # 维生素C(mg/100g)
+    calcium = db.Column(db.Float, default=0)          # 钙(mg/100g)
+    iron = db.Column(db.Float, default=0)             # 铁(mg/100g)
+    category = db.Column(db.String(30), default='其他')  # 主食/蔬菜/水果/肉蛋奶等
+    is_custom = db.Column(db.Boolean, default=False)  # 用户手动新增
+    creator_id = db.Column(db.Integer, db.ForeignKey('users.id'), nullable=True)
 
     def to_dict(self):
         return {
@@ -50,7 +58,13 @@ class Food(db.Model):
             "calories": self.calories,
             "protein": self.protein,
             "fat": self.fat,
-            "carbs": self.carbs
+            "carbs": self.carbs,
+            "fiber": self.fiber or 0,
+            "vitaminC": self.vitamin_c or 0,
+            "calcium": self.calcium or 0,
+            "iron": self.iron or 0,
+            "category": self.category or '其他',
+            "isCustom": bool(self.is_custom)
         }
 
 

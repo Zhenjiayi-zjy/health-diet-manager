@@ -49,21 +49,31 @@
         </el-form-item>
 
         <el-form-item label="食物" prop="foodId">
-          <el-select
-            v-model="form.foodId"
-            filterable
-            clearable
-            placeholder="搜索食物（如：米饭）"
-            :loading="loadingFoods"
-            style="width: 100%"
-          >
-            <el-option
-              v-for="f in foodOptions"
-              :key="f.id"
-              :label="`${f.name}（${f.calories} kcal/100g）`"
-              :value="f.id"
-            />
-          </el-select>
+          <div class="food-row">
+            <el-select
+              v-model="form.foodId"
+              filterable
+              clearable
+              placeholder="搜索食物（如：米饭）"
+              :loading="loadingFoods"
+              class="food-select"
+            >
+              <el-option
+                v-for="f in foodOptions"
+                :key="f.id"
+                :label="`${f.name}（${f.calories} kcal/100g）`"
+                :value="f.id"
+              >
+                <span>{{ f.name }}</span>
+                <span class="option-meta">{{ f.calories }} kcal/100g</span>
+                <el-tag v-if="f.isCustom" size="small" type="success" effect="plain">自定义</el-tag>
+              </el-option>
+            </el-select>
+            <el-button class="add-food-btn" plain type="primary" @click="openCreateFood">
+              <AppIcon name="plus" :size="15" />
+              新食物
+            </el-button>
+          </div>
         </el-form-item>
 
         <el-form-item label="分量" prop="amount">
@@ -105,6 +115,44 @@
       </div>
     </el-card>
 
+    <!-- 手动新增食物 -->
+    <el-dialog v-model="foodDialog.visible" title="新增食物到食物库" width="92%" destroy-on-close>
+      <el-alert
+        type="info"
+        :closable="false"
+        show-icon
+        title="热量按每 100g 填写；蛋白质、脂肪、碳水可留空，后续仍可记录。"
+        class="food-tip"
+      />
+      <el-form label-width="92px" class="food-form">
+        <el-form-item label="食物名称" required>
+          <el-input v-model="foodDialog.name" maxlength="30" placeholder="例如：自制鸡肉卷" />
+        </el-form-item>
+        <el-form-item label="热量" required>
+          <el-input-number v-model="foodDialog.calories" :min="0" :max="900" :step="10" />
+          <span class="dialog-unit">kcal / 100g</span>
+        </el-form-item>
+        <el-form-item label="蛋白质">
+          <el-input-number v-model="foodDialog.protein" :min="0" :max="500" :step="0.1" />
+          <span class="dialog-unit">g</span>
+        </el-form-item>
+        <el-form-item label="脂肪">
+          <el-input-number v-model="foodDialog.fat" :min="0" :max="500" :step="0.1" />
+          <span class="dialog-unit">g</span>
+        </el-form-item>
+        <el-form-item label="碳水">
+          <el-input-number v-model="foodDialog.carbs" :min="0" :max="500" :step="0.1" />
+          <span class="dialog-unit">g</span>
+        </el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button @click="foodDialog.visible = false">取消</el-button>
+        <el-button type="primary" :loading="foodDialog.submitting" @click="submitCustomFood">
+          保存并选择
+        </el-button>
+      </template>
+    </el-dialog>
+
     <TabBar />
   </div>
 </template>
@@ -115,6 +163,7 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import request from '@/utils/request'
 import { todayStr } from '@/utils/date'
 import TabBar from '@/components/TabBar.vue'
+import AppIcon from '@/components/AppIcon.vue'
 
 const MEALS = ['早餐', '午餐', '晚餐', '加餐']
 
@@ -138,6 +187,17 @@ const rules = {
 const foodOptions = ref([])
 const records = ref([])
 const summary = reactive({ totalCalorie: 0, targetCalorie: 2000, gap: 2000 })
+
+const createEmptyFoodForm = () => ({
+  visible: false,
+  submitting: false,
+  name: '',
+  calories: 100,
+  protein: null,
+  fat: null,
+  carbs: null
+})
+const foodDialog = reactive(createEmptyFoodForm())
 
 const disableFuture = (d) => d.getTime() > Date.now()
 
@@ -206,6 +266,54 @@ async function loadSummary() {
 function refresh() {
   loadRecords()
   loadSummary()
+}
+
+function openCreateFood() {
+  Object.assign(foodDialog, createEmptyFoodForm(), { visible: true })
+}
+
+async function submitCustomFood() {
+  const name = foodDialog.name.trim()
+  if (!name) {
+    ElMessage.warning('请填写食物名称')
+    return
+  }
+  if (foodDialog.calories === null || foodDialog.calories === undefined || foodDialog.calories < 0) {
+    ElMessage.warning('请填写正确的热量')
+    return
+  }
+
+  foodDialog.submitting = true
+  try {
+    const payload = {
+      name,
+      calories: Number(foodDialog.calories),
+      category: '自定义'
+    }
+    for (const key of ['protein', 'fat', 'carbs']) {
+      if (foodDialog[key] !== null && foodDialog[key] !== '') {
+        payload[key] = Number(foodDialog[key])
+      }
+    }
+
+    const food = await request.post('/food/custom', payload)
+    if (food && food.id) {
+      const existedIndex = foodOptions.value.findIndex((f) => f.id === food.id)
+      if (existedIndex >= 0) {
+        foodOptions.value.splice(existedIndex, 1, food)
+      } else {
+        foodOptions.value.unshift(food)
+      }
+      form.value.foodId = food.id
+      formRef.value?.clearValidate('foodId')
+      foodDialog.visible = false
+      ElMessage.success(food.isCustom === false ? '已选中同名食物' : '新食物已加入食物库')
+    }
+  } catch (err) {
+    console.error('新增食物失败：', err)
+  } finally {
+    foodDialog.submitting = false
+  }
 }
 
 async function handleAdd() {
@@ -328,6 +436,36 @@ onMounted(() => {
   margin-left: 12px;
   font-size: 13px;
   color: #e6a23c;
+}
+.food-row {
+  display: flex;
+  gap: 8px;
+  width: 100%;
+  align-items: center;
+}
+.food-select {
+  flex: 1;
+  min-width: 0;
+}
+.add-food-btn {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+}
+.option-meta {
+  float: right;
+  margin-left: 12px;
+  color: #909399;
+  font-size: 12px;
+}
+.food-tip {
+  margin-bottom: 14px;
+}
+.dialog-unit {
+  margin-left: 8px;
+  color: #909399;
+  font-size: 13px;
 }
 .list-head {
   display: flex;

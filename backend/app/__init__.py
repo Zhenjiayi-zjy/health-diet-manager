@@ -86,5 +86,26 @@ def create_app():
     # 自动创建数据库表
     with app.app_context():
         db.create_all()
+        # SQLite 不会因为 create_all() 给已存在的 foods 表补列，
+        # 这里做一次轻量幂等迁移，避免同学本机旧库缺 fiber 等字段。
+        from sqlalchemy import inspect, text
+
+        inspector = inspect(db.engine)
+        existing_tables = inspector.get_table_names()
+        if 'foods' in existing_tables:
+            existing_columns = {col['name'] for col in inspector.get_columns('foods')}
+            missing_columns = {
+                'fiber': 'REAL DEFAULT 0',
+                'vitamin_c': 'REAL DEFAULT 0',
+                'calcium': 'REAL DEFAULT 0',
+                'iron': 'REAL DEFAULT 0',
+                'category': "VARCHAR(30) DEFAULT '其他'",
+                'is_custom': 'BOOLEAN DEFAULT 0',
+                'creator_id': 'INTEGER'
+            }
+            with db.engine.begin() as conn:
+                for column, ddl in missing_columns.items():
+                    if column not in existing_columns:
+                        conn.execute(text(f'ALTER TABLE foods ADD COLUMN {column} {ddl}'))
 
     return app
