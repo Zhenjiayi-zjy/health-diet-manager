@@ -104,6 +104,183 @@ def sum_calories(record_food_pairs):
     return round(total, 1)
 
 
+def day_pairs(user_id, day):
+    """取某用户某天的 (DietRecord, Food) 联表记录，按用餐时间升序。"""
+    start_time, end_time = day_range(day)
+    return (db.session.query(DietRecord, Food)
+            .join(Food, DietRecord.food_id == Food.id)
+            .filter(
+                DietRecord.user_id == user_id,
+                DietRecord.eaten_at >= start_time,
+                DietRecord.eaten_at < end_time
+            )
+            .order_by(DietRecord.eaten_at.asc())
+            .all())
+
+
+def accumulate_nutrition(record_food_pairs):
+    """累计热量、三大营养素及膳食纤维/维生素C/钙/铁。"""
+    totals = {
+        "calories": 0.0,
+        "protein": 0.0,
+        "fat": 0.0,
+        "carbs": 0.0,
+        "fiber": 0.0,
+        "vitaminC": 0.0,
+        "calcium": 0.0,
+        "iron": 0.0
+    }
+    for record, food in record_food_pairs:
+        ratio = record.amount / 100
+        totals["calories"] += (food.calories or 0) * ratio
+        totals["protein"] += (food.protein or 0) * ratio
+        totals["fat"] += (food.fat or 0) * ratio
+        totals["carbs"] += (food.carbs or 0) * ratio
+        totals["fiber"] += (getattr(food, "fiber", 0) or 0) * ratio
+        totals["vitaminC"] += (getattr(food, "vitamin_c", 0) or 0) * ratio
+        totals["calcium"] += (getattr(food, "calcium", 0) or 0) * ratio
+        totals["iron"] += (getattr(food, "iron", 0) or 0) * ratio
+    return {key: round(value, 1) for key, value in totals.items()}
+
+
+# 营养目标采用常见成人轻体力活动参考值；蛋白质/脂肪/碳水按热量比例估算。
+# 这是课程项目的大众参考，不替代医生或注册营养师的个体化方案。
+def nutrition_goals(calorie_target):
+    target = float(calorie_target or DEFAULT_DAILY_GOAL)
+    return {
+        "protein": round(max(45.0, target * 0.15 / 4), 1),
+        "fat": round(target * 0.25 / 9, 1),
+        "carbs": round(target * 0.60 / 4, 1),
+        "fiber": 25.0,
+        "vitaminC": 100.0,
+        "calcium": 800.0,
+        "iron": 15.0
+    }
+
+
+NUTRIENT_META = {
+    "protein": {"label": "蛋白质", "unit": "g", "source_attr": "protein", "food_tip": "鸡蛋、鸡胸肉、牛肉、豆腐、牛奶"},
+    "fiber": {"label": "膳食纤维", "unit": "g", "source_attr": "fiber", "food_tip": "燕麦、西兰花、苹果、红薯、全麦面包"},
+    "vitaminC": {"label": "维生素C", "unit": "mg", "source_attr": "vitamin_c", "food_tip": "西兰花、番茄、黄瓜、苹果"},
+    "calcium": {"label": "钙", "unit": "mg", "source_attr": "calcium", "food_tip": "牛奶、无糖酸奶、豆腐、西兰花"},
+    "iron": {"label": "铁", "unit": "mg", "source_attr": "iron", "food_tip": "瘦牛肉、猪里脊、燕麦、鸡蛋"}
+}
+
+
+def nutrient_status(percent):
+    if percent < 80:
+        return "low"
+    if percent <= 120:
+        return "good"
+    return "high"
+
+
+def recommend_sources_for_nutrient(attr, limit=3):
+    """按每 100g 营养素含量从食物库中找来源，自定义食物也会参与。"""
+    column = getattr(Food, attr, None)
+    if column is None:
+        return []
+    foods = (Food.query.filter(column > 0)
+             .order_by(column.desc(), Food.id.asc())
+             .limit(limit)
+             .all())
+    return [f.to_dict() for f in foods]
+
+
+def build_nutrition_report(user, day, pairs):
+    """生成首页营养达标卡片和次日建议。"""
+    totals = accumulate_nutrition(pairs)
+    target_calorie = get_daily_goal(user)
+    goals = nutrition_goals(target_calorie)
+
+    # 首页重点提醒 5 项；脂肪/碳水仍返回，供后续扩展使用。
+    focus_keys = ("protein", "fiber", "vitaminC", "calcium", "iron")
+    items = []
+    low_keys = []
+    for key in focus_keys:
+        value = totals.get(key, 0.0)
+        goal = goals[key]
+        percent = round(value / goal * 100) if goal else 0
+        status = nutrient_status(percent)
+        if status == "low":
+            low_keys.append(key)
+        items.append({
+            "key": key,
+            "label": NUTRIENT_META[key]["label"],
+            "unit": NUTRIENT_META[key]["unit"],
+            "value": value,
+            "goal": goal,
+            "percent": min(percent, 999),
+            "status": status,
+            "tip": NUTRIENT_META[key]["food_tip"]
+        })
+
+    tomorrow_advice = []
+    recommended_foods = []
+    if not pairs:
+        tomorrow_advice.append("今天还没有饮食记录。明天建议三餐规律，主食、优质蛋白和蔬菜搭配着吃。")
+
+    if pairs and not low_keys:
+        tomorrow_advice.append("今天重点营养素覆盖较均衡，明天可继续保持多样化饮食，不必暴饮暴食。")
+    elif low_keys:
+        # 无记录日所有指标都会偏低，只展开前 3 项，避免一次性给同学太多条建议。
+        advice_keys = low_keys[:3] if not pairs else low_keys
+        for key in advice_keys:
+            meta = NUTRIENT_META[key]
+            sources = recommend_sources_for_nutrient(meta["source_attr"])
+            if sources:
+                top = sources[0]
+                # 不按“缺口 ÷ 密度”硬算克数：那会给出 200 多克干燕麦这类不现实建议。
+                # 按食物类别给常见一份的份量，重点是告诉同学明天可以吃什么。
+                category = top.get("category") or "其他"
+                if category == "蔬菜":
+                    suggest_amount = 200
+                elif category == "水果":
+                    suggest_amount = 200
+                elif category == "坚果":
+                    suggest_amount = 30
+                elif category == "主食":
+                    suggest_amount = 100
+                elif category == "肉蛋奶":
+                    suggest_amount = 150
+                else:
+                    suggest_amount = 150
+                food_names = "、".join(f["name"] for f in sources[:3])
+                tomorrow_advice.append(
+                    f"{meta['label']}偏少，明天可安排 {food_names}，例如约 {suggest_amount}g {top['name']}。"
+                )
+                for food in sources[:2]:
+                    recommended_foods.append({
+                        "id": food["id"],
+                        "foodName": food["name"],
+                        "calorie": food["calories"],
+                        "suggestAmount": suggest_amount,
+                        "reason": f"补充{meta['label']}"
+                    })
+            else:
+                tomorrow_advice.append(f"{meta['label']}偏少，明天可适当选择：{meta['food_tip']}。")
+
+    # 去重推荐食物（同一种食物可能同时补充多个营养素）
+    deduped = {}
+    for item in recommended_foods:
+        deduped.setdefault(item["id"], item)
+    recommended_foods = list(deduped.values())[:6]
+
+    if totals["calories"] > target_calorie * 1.1:
+        tomorrow_advice.append("今日总热量已明显超出目标，明天可减少油炸、含糖饮料和额外加餐，优先选择高纤维蔬菜。")
+
+    return {
+        "date": day.strftime("%Y-%m-%d"),
+        "totals": totals,
+        "goals": goals,
+        "items": items,
+        "lowCount": len(low_keys),
+        "tomorrowAdvice": tomorrow_advice,
+        "recommendList": recommended_foods,
+        "disclaimer": "营养目标为通用估算，仅供课程演示和日常参考。"
+    }
+
+
 # ==================== 基础接口 ====================
 
 @main_bp.route('/api/health', methods=['GET'])
@@ -125,7 +302,12 @@ def register():
     if User.query.filter_by(username=username).first():
         raise APIException("用户名已存在")
 
-    user = User(username=username, email=data.get('email'))
+    email = (data.get('email') or '').strip() or None
+    if email and User.query.filter_by(email=email).first():
+        # 提前拦截，否则 email 有唯一约束，提交时会抛 IntegrityError 变成 500
+        raise APIException("邮箱已被注册")
+
+    user = User(username=username, email=email)
     user.set_password(password)
     db.session.add(user)
     db.session.commit()
@@ -160,6 +342,77 @@ def user_info(user_id):
     return APIResponse.success(data=user.to_dict())
 
 
+@main_bp.route('/api/user/username', methods=['PUT'])
+@login_required
+def update_username(user_id):
+    """修改用户名：需要再次输入密码确认，避免登录态被借用后直接改名。"""
+    data = request.get_json(silent=True) or {}
+    new_username = (data.get('username') or data.get('newUsername') or '').strip()
+    password = data.get('password') or ''
+
+    if not new_username:
+        raise APIException("新用户名不能为空")
+    if not (3 <= len(new_username) <= 20):
+        raise APIException("用户名长度需为 3-20 个字符")
+    if not password:
+        raise APIException("请输入当前密码以确认修改")
+
+    user = get_current_user(user_id)
+    if not user.check_password(password):
+        raise APIException("当前密码不正确")
+
+    if new_username == user.username:
+        return APIResponse.success(data=user.to_dict(), message="用户名未变化")
+
+    if User.query.filter(User.username == new_username, User.id != user.id).first():
+        raise APIException("该用户名已被使用")
+
+    old_username = user.username
+    user.username = new_username
+    try:
+        db.session.commit()
+    except Exception as e:
+        db.session.rollback()
+        print("修改用户名异常：", repr(e))
+        raise APIException("修改失败，请稍后重试", 500)
+
+    return APIResponse.success(
+        data=user.to_dict(),
+        message=f"用户名已由 {old_username} 修改为 {new_username}"
+    )
+
+
+@main_bp.route('/api/user/password', methods=['PUT'])
+@login_required
+def update_password(user_id):
+    """修改密码：校验旧密码，新密码至少 6 位。"""
+    data = request.get_json(silent=True) or {}
+    old_password = data.get('oldPassword') or data.get('old_password') or ''
+    new_password = data.get('newPassword') or data.get('new_password') or ''
+
+    if not old_password or not new_password:
+        raise APIException("旧密码和新密码不能为空")
+    if len(new_password) < 6:
+        raise APIException("新密码长度不能少于 6 位")
+    if old_password == new_password:
+        raise APIException("新密码不能与旧密码相同")
+
+    user = get_current_user(user_id)
+    if not user.check_password(old_password):
+        raise APIException("旧密码不正确")
+
+    user.set_password(new_password)
+    try:
+        db.session.commit()
+    except Exception as e:
+        db.session.rollback()
+        print("修改密码异常：", repr(e))
+        raise APIException("修改失败，请稍后重试", 500)
+
+    # token 中只存 user_id，改密码后当前 token 仍有效；其他设备如需失效可后续加 token 版本号。
+    return APIResponse.success(message="密码修改成功")
+
+
 # ==================== 饮食记录 ====================
 
 @main_bp.route('/api/diet/add', methods=['POST'])
@@ -187,8 +440,11 @@ def add_diet(user_id):
     # 3. 用餐时间：前端传就解析，不传取当前时间
     eaten_at = parse_eaten_at(data.get("date"))
 
-    # 4. 餐次：非法值回退为午餐，避免脏数据
-    meal_type = (data.get("meal_type") or "").strip()
+    # 4. 餐次：兼容 meal_type / mealType 两种写法，非法值回退为午餐，避免脏数据
+    raw_meal = data.get("meal_type")
+    if raw_meal is None:
+        raw_meal = data.get("mealType")
+    meal_type = str(raw_meal).strip() if raw_meal else ""
     if meal_type not in VALID_MEALS:
         meal_type = "午餐"
 
@@ -223,10 +479,26 @@ def add_diet(user_id):
 @main_bp.route('/api/diet/list', methods=['GET'])
 @login_required
 def diet_list(user_id):
-    records = (DietRecord.query
-               .filter_by(user_id=user_id)
-               .order_by(DietRecord.eaten_at.desc())
-               .all())
+    """
+    饮食记录列表。
+    支持 ?date=yyyy-MM-dd 只查某天（前端记录页按天查看），不传则返回全部记录。
+    返回项已由 DietRecord.to_dict() 拍平成 foodName/calorie/amount/mealType/eatenAt。
+    """
+    query = DietRecord.query.filter_by(user_id=user_id)
+
+    date_str = (request.args.get('date') or '').strip()
+    if date_str:
+        try:
+            day = datetime.strptime(date_str, "%Y-%m-%d").date()
+        except ValueError:
+            raise APIException("日期格式错误，应为 yyyy-MM-dd")
+        start_time, end_time = day_range(day)
+        query = query.filter(
+            DietRecord.eaten_at >= start_time,
+            DietRecord.eaten_at < end_time
+        )
+
+    records = query.order_by(DietRecord.eaten_at.desc()).all()
     return APIResponse.success(data=[r.to_dict() for r in records])
 
 
@@ -259,8 +531,89 @@ def search_food(user_id):
     if keyword:
         query = query.filter(Food.name.like(f'%{keyword}%'))
 
-    foods = query.order_by(Food.id.asc()).all()
+    foods = query.order_by(Food.is_custom.asc(), Food.id.asc()).all()
     return APIResponse.success(data=[f.to_dict() for f in foods])
+
+
+@main_bp.route('/api/food/custom', methods=['POST'])
+@login_required
+def create_custom_food(user_id):
+    """用户在记录页手动新增食物；食物库全局共享，创建者记录在 creator_id。"""
+    data = request.get_json(silent=True) or {}
+    name = (data.get('name') or '').strip()
+    if not name:
+        raise APIException("食物名称不能为空")
+    if len(name) > 100:
+        raise APIException("食物名称不能超过 100 个字符")
+
+    # 允许热量为 0（如水、无糖饮品），因此不能直接用要求 >0 的 to_float。
+    raw_calories = data.get('calories')
+    calories = 0.0
+    if raw_calories is not None and str(raw_calories).strip() != "":
+        try:
+            calories = float(raw_calories)
+        except (TypeError, ValueError):
+            raise APIException("热量格式错误，必须为数字")
+        if calories < 0 or calories > 900:
+            raise APIException("每 100g 热量应在 0~900 kcal 之间")
+    else:
+        raise APIException("请填写每 100g 的热量")
+
+    optional_number_fields = {
+        "protein": ("蛋白质", 500),
+        "fat": ("脂肪", 500),
+        "carbs": ("碳水", 500),
+        "fiber": ("膳食纤维", 100),
+        "vitaminC": ("维生素C", 5000),
+        "calcium": ("钙", 5000),
+        "iron": ("铁", 200)
+    }
+    values = {}
+    for field, (label, maximum) in optional_number_fields.items():
+        raw = data.get(field)
+        if raw is None or str(raw).strip() == "":
+            values[field] = 0.0
+        else:
+            try:
+                value = float(raw)
+            except (TypeError, ValueError):
+                raise APIException(f"{label}格式错误，必须为数字")
+            if value < 0 or value > maximum:
+                raise APIException(f"{label}应在 0~{maximum:g} 之间")
+            values[field] = value
+
+    # 同名食物直接复用，避免同学们反复创建“米饭”“米饭1”。
+    existing = Food.query.filter(Food.name == name).first()
+    if existing:
+        return APIResponse.success(
+            data=existing.to_dict(),
+            message="食物库中已有同名食物，已直接选中"
+        )
+
+    category = (data.get('category') or '自定义').strip()[:30] or '自定义'
+    food = Food(
+        name=name,
+        calories=calories,
+        protein=values["protein"],
+        fat=values["fat"],
+        carbs=values["carbs"],
+        fiber=values["fiber"],
+        vitamin_c=values["vitaminC"],
+        calcium=values["calcium"],
+        iron=values["iron"],
+        category=category,
+        is_custom=True,
+        creator_id=user_id
+    )
+    try:
+        db.session.add(food)
+        db.session.commit()
+    except Exception as e:
+        db.session.rollback()
+        print("新增自定义食物异常：", repr(e))
+        raise APIException("新增食物失败，请稍后重试", 500)
+
+    return APIResponse.success(data=food.to_dict(), message="已加入食物库")
 
 
 @main_bp.route('/api/food/<int:food_id>', methods=['GET'])
@@ -288,36 +641,45 @@ def daily_summary(user_id):
         day = datetime.now().date()
 
     start_time, end_time = day_range(day)
-
-    pairs = (db.session.query(DietRecord, Food)
-             .join(Food, DietRecord.food_id == Food.id)
-             .filter(
-                 DietRecord.user_id == user_id,
-                 DietRecord.eaten_at >= start_time,
-                 DietRecord.eaten_at < end_time
-             ).all())
-
-    total_calories = total_protein = total_fat = total_carbs = 0.0
-    for record, food in pairs:
-        ratio = record.amount / 100
-        total_calories += food.calories * ratio
-        total_protein += (food.protein or 0) * ratio
-        total_fat += (food.fat or 0) * ratio
-        total_carbs += (food.carbs or 0) * ratio
+    pairs = day_pairs(user_id, day)
+    totals = accumulate_nutrition(pairs)
 
     user = get_current_user(user_id)
     target = get_daily_goal(user)
 
     return APIResponse.success(data={
         "date": day.strftime("%Y-%m-%d"),
-        "total_calories": round(total_calories, 1),
-        "total_protein": round(total_protein, 1),
-        "total_fat": round(total_fat, 1),
-        "total_carbs": round(total_carbs, 1),
+        "total_calories": totals["calories"],
+        "total_protein": totals["protein"],
+        "total_fat": totals["fat"],
+        "total_carbs": totals["carbs"],
+        "total_fiber": totals["fiber"],
+        "total_vitamin_c": totals["vitaminC"],
+        "total_calcium": totals["calcium"],
+        "total_iron": totals["iron"],
         "record_count": len(pairs),
         "target_calorie": round(target, 1),
-        "calorie_gap": round(target - total_calories, 1)
+        "calorie_gap": round(target - totals["calories"], 1)
     }, message="统计成功")
+
+
+@main_bp.route('/api/diet/nutrition', methods=['GET'])
+@login_required
+def diet_nutrition(user_id):
+    """首页营养达标提醒与次日建议。"""
+    date_str = (request.args.get('date') or '').strip()
+    if date_str:
+        try:
+            day = datetime.strptime(date_str, "%Y-%m-%d").date()
+        except ValueError:
+            raise APIException("日期格式错误，应为 yyyy-MM-dd")
+    else:
+        day = datetime.now().date()
+
+    user = get_current_user(user_id)
+    pairs = day_pairs(user_id, day)
+    report = build_nutrition_report(user, day, pairs)
+    return APIResponse.success(data=report, message="营养分析成功")
 
 
 @main_bp.route('/api/diet/stat', methods=['GET'])
@@ -411,6 +773,8 @@ def weekly_summary(user_id):
     return APIResponse.success(data=[
         {
             "date": day,
+            # calorie 与 calories 同时返回：前端折线图读 calorie，旧代码读 calories
+            "calorie": round(value, 1),
             "calories": round(value, 1),
             "target": target,
             "reached": value <= target
@@ -425,7 +789,13 @@ def weekly_summary(user_id):
 @login_required
 def update_goal(user_id):
     data = request.get_json(silent=True) or {}
-    goal = to_float(data.get('daily_goal'), "daily_goal", minimum=0, maximum=6000)
+    # 兼容前端三种写法：daily_goal（规范）/ dailyGoal / dailygoal（历史遗留）
+    raw_goal = data.get('daily_goal')
+    if raw_goal is None:
+        raw_goal = data.get('dailyGoal')
+    if raw_goal is None:
+        raw_goal = data.get('dailygoal')
+    goal = to_float(raw_goal, "daily_goal", minimum=0, maximum=6000)
 
     user = get_current_user(user_id)
     user.daily_goal = goal

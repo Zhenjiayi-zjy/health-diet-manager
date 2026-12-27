@@ -1,7 +1,11 @@
 <template>
   <div class="health-profile">
-    <h2 class="page-title">健康档案</h2>
-
+    <div class="page-head">
+      <el-button link @click="router.back()">‹ 返回</el-button>
+      <h2 class="page-title">健康档案</h2>
+      <span class="spacer"></span>
+    </div>
+    <!-- 个人信息 -->
     <el-card class="profile-card" v-loading="loadingProfile">
       <template #header>
         <div class="card-header">
@@ -9,12 +13,14 @@
           <el-tag :type="goalTagType" size="small">{{ goalTagText }}</el-tag>
         </div>
       </template>
-
       <div class="info-row">
         <span class="label">用户名</span>
-        <span class="value">{{ profile.username || '未登录' }}</span>
+        <span class="value">{{ profile.username || '—' }}</span>
       </div>
-
+      <div class="info-row">
+        <span class="label">邮箱</span>
+        <span class="value">{{ profile.email || '未填写' }}</span>
+      </div>
       <div class="info-row">
         <span class="label">每日热量目标</span>
         <div class="value">
@@ -29,7 +35,10 @@
           <span class="unit">千卡</span>
         </div>
       </div>
-
+      <div class="info-row">
+        <span class="label">今日已摄入</span>
+        <span class="value">{{ todayCalorie }} 千卡</span>
+      </div>
       <div class="actions">
         <el-button v-if="!editing" type="primary" size="small" @click="startEdit">修改目标</el-button>
         <template v-else>
@@ -37,10 +46,10 @@
           <el-button size="small" @click="cancelEdit">取消</el-button>
         </template>
       </div>
-
       <el-alert v-if="goalError" :title="goalError" type="error" :closable="false" show-icon class="goal-alert" />
     </el-card>
 
+    <!-- 近 7 天趋势 -->
     <el-card class="stat-card">
       <template #header>
         <div class="card-header">
@@ -48,7 +57,6 @@
           <el-tag :type="summary.label.type" size="small">{{ summary.label.text }}</el-tag>
         </div>
       </template>
-
       <div v-if="loadingStat" class="state-box">
         <el-skeleton :rows="4" animated />
       </div>
@@ -80,16 +88,15 @@
     </el-card>
   </div>
 </template>
-
 <script setup>
 import { ref, reactive, computed, onMounted, onBeforeUnmount, nextTick } from 'vue'
-import * as echarts from 'echarts'
+import { useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
+import * as echarts from 'echarts'
 import request from '@/utils/request'
 import { lastNDays, calcAverage, calcMax, countReached, reachLabel } from '@/utils/stat'
-
-// 后端接口未就绪时置 true，联调时改 false
-const USE_MOCK = true
+const router = useRouter()
+const DEFAULT_GOAL = 2000
 
 const loadingProfile = ref(false)
 const loadingStat = ref(false)
@@ -100,20 +107,17 @@ const goalError = ref('')
 const chartRef = ref(null)
 let chart = null
 
-const profile = reactive({ username: '', dailygoal: 1800 })
-const goalInput = ref(1800)
+const profile = reactive({ username: '', email: '', dailyGoal: DEFAULT_GOAL })
+const goalInput = ref(DEFAULT_GOAL)
 const trend = ref([])
+const todayCalorie = ref(0)
+const goalTagText = computed(() => `${profile.dailyGoal} 千卡/天`)
+const goalTagType = computed(() => 'success')
 
-const MOCK_PROFILE = { username: '豆包同学', dailygoal: 1800 }
-const MOCK_CALORIES = [1600, 1950, 0, 2100, 1750, 1500, 1820]
-
-const goalTagText = computed(() => (profile.dailygoal ? `${profile.dailygoal} 千卡/天` : '未设置'))
-const goalTagType = computed(() => (profile.dailygoal ? 'success' : 'info'))
 const isEmpty = computed(() => trend.value.every((i) => !Number(i.calorie)))
-
 const summary = computed(() => {
   const list = trend.value.map((i) => Number(i.calorie) || 0)
-  const reached = countReached(list, profile.dailygoal)
+  const reached = countReached(list, profile.dailyGoal)
   return {
     avg: calcAverage(list),
     max: calcMax(list),
@@ -123,59 +127,61 @@ const summary = computed(() => {
   }
 })
 
+// 加载个人信息
 async function loadProfile() {
   loadingProfile.value = true
   try {
-    if (USE_MOCK) {
-      profile.username = MOCK_PROFILE.username
-      profile.dailygoal = MOCK_PROFILE.dailygoal
-      goalInput.value = profile.dailygoal
-      return
-    }
-    const res = await request.get('/user/info')
-    const data = res?.data || {}
-    profile.username = data.username || ''
-    profile.dailygoal = Number(data.dailygoal) || 1800
-    goalInput.value = profile.dailygoal
+    const data = await request.get('/user/info')
+    profile.username = data?.username || ''
+    profile.email = data?.email || ''
+    profile.dailyGoal = Number(data?.daily_goal ?? data?.dailyGoal) || DEFAULT_GOAL
+    goalInput.value = profile.dailyGoal
   } catch (err) {
     if (err?.response?.status !== 401) ElMessage.error('个人信息加载失败')
+    console.error('个人信息加载失败：', err)
   } finally {
     loadingProfile.value = false
   }
 }
 
+// 今日摄入热量
+async function loadToday() {
+  try {
+    const data = await request.get('/diet/daily-summary')
+    todayCalorie.value = Number(data?.total_calories) || 0
+  } catch (err) {
+    console.error('今日摄入加载失败：', err)
+  }
+}
+
+// 加载7天周统计
 async function loadStat() {
   loadingStat.value = true
   statError.value = false
   try {
-    let raw = []
-    if (USE_MOCK) {
-      raw = lastNDays(7).map((date, i) => ({ date, calorie: MOCK_CALORIES[i] }))
-    } else {
-      const res = await request.get('/diet/weekly-summary')
-      const data = res?.data
-      raw = Array.isArray(data) ? data : data?.trend || []
-    }
+    const data = await request.get('/diet/weekly-summary')
+    const raw = Array.isArray(data) ? data : data?.trend || []
     const map = {}
     raw.forEach((item) => {
-      if (item?.date) map[item.date] = Number(item.calorie) || 0
+      if (item?.date) {
+        map[item.date] = Number(item.calorie ?? item.calories) || 0
+      }
     })
     trend.value = lastNDays(7).map((date) => ({ date, calorie: map[date] || 0 }))
   } catch (err) {
     statError.value = true
     if (err?.response?.status !== 401) ElMessage.error('周统计加载失败')
+    console.error('周统计加载失败：', err)
   } finally {
     loadingStat.value = false
   }
-
-  // loading 关闭后模板才渲染出图表容器，必须等到这一刻再画图
   await nextTick()
   if (!statError.value && !isEmpty.value) {
     renderChart()
   }
 }
 
-
+// 渲染折线图
 function renderChart() {
   if (!chartRef.value) return
   if (chart) {
@@ -208,24 +214,24 @@ function renderChart() {
         markLine: {
           silent: true,
           symbol: 'none',
-          data: [{ yAxis: profile.dailygoal, name: '目标' }],
+          data: [{ yAxis: profile.dailyGoal, name: '目标' }],
           lineStyle: { color: '#f56c6c', type: 'dashed' },
           label: { formatter: '目标', position: 'insideEndTop' }
         }
       }
     ]
   })
+  chart.resize()
 }
 
 function startEdit() {
   goalError.value = ''
-  goalInput.value = profile.dailygoal
+  goalInput.value = profile.dailyGoal
   editing.value = true
 }
-
 function cancelEdit() {
   goalError.value = ''
-  goalInput.value = profile.dailygoal
+  goalInput.value = profile.dailyGoal
   editing.value = false
 }
 
@@ -238,15 +244,14 @@ async function saveGoal() {
   goalError.value = ''
   saving.value = true
   try {
-    if (!USE_MOCK) {
-      await request.put('/user/goal', { dailygoal: v })
-    }
-    profile.dailygoal = v
+    await request.put('/user/goal', { daily_goal: v })
+    profile.dailyGoal = v
     editing.value = false
     ElMessage.success('目标已更新')
     await loadStat()
   } catch (err) {
     if (err?.response?.status !== 401) ElMessage.error('保存失败，请稍后重试')
+    console.error('保存目标失败：', err)
   } finally {
     saving.value = false
   }
@@ -255,13 +260,12 @@ async function saveGoal() {
 function handleResize() {
   if (chart) chart.resize()
 }
-
 onMounted(() => {
   loadProfile()
+  loadToday()
   loadStat()
   window.addEventListener('resize', handleResize)
 })
-
 onBeforeUnmount(() => {
   window.removeEventListener('resize', handleResize)
   if (chart) {
@@ -269,16 +273,27 @@ onBeforeUnmount(() => {
     chart = null
   }
 })
-
 </script>
-
 <style scoped>
 .health-profile {
   padding: 12px;
+  padding-bottom: 24px;
+  max-width: 720px;
+  margin: 0 auto;
+}
+.page-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 12px;
 }
 .page-title {
-  margin: 0 0 12px;
+  margin: 0;
   font-size: 18px;
+  color: #303133;
+}
+.spacer {
+  flex: 1;
 }
 .card-header {
   display: flex;
@@ -296,6 +311,10 @@ onBeforeUnmount(() => {
   align-items: center;
   padding: 8px 0;
   font-size: 14px;
+  border-bottom: 1px dashed #f5f5f5;
+}
+.info-row:last-of-type {
+  border-bottom: none;
 }
 .info-row .label {
   color: #666;
